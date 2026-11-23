@@ -15,17 +15,17 @@ make build
 
 The build produces `build/aoci` on POSIX hosts and `build/aoci.exe` on Windows. Copy it to a stable absolute path owned by the current user or administrator, then configure hosts to call that exact path.
 
-The signed Release binary reports `aoci version 0.2.0-rc2`. A source build
+The signed Release binary reports `aoci version 0.2.0-rc3`. A source build
 reports the version derived from its exact Git checkout, such as
-`v0.2.0-rc2-1-g<short-commit>` after the Release tag, and reports that Git
+`v0.2.0-rc3-1-g<short-commit>` after the Release tag, and reports that Git
 commit separately. These are distinct build identities, not conflicting
 versions.
 
 ## Signed GitHub Release packages
 
 Published release packages are available from the
-[v0.2.0-rc2 GitHub Release](https://github.com/aoci-spec/aoci-code/releases/tag/v0.2.0-rc2). The
-`v0.2.0-rc2` release has exactly 16 uploaded assets:
+[v0.2.0-rc3 GitHub Release](https://github.com/aoci-spec/aoci-code/releases/tag/v0.2.0-rc3). The
+`v0.2.0-rc3` release has exactly 16 uploaded assets:
 
 - six archives: Linux, macOS, and Windows, each for amd64 and arm64;
 - six SPDX JSON SBOMs, one named after each archive with `.sbom.json`
@@ -33,7 +33,7 @@ Published release packages are available from the
 - `SHA256SUMS` and `RELEASE-MANIFEST.json`;
 - `SHA256SUMS.sigstore.json`, the keyless Cosign signature bundle for the
   original `SHA256SUMS` bytes; and
-- `AOCI-CODE_v0.2.0-rc2.provenance.sigstore.json`, the GitHub build-provenance
+- `AOCI-CODE_v0.2.0-rc3.provenance.sigstore.json`, the GitHub build-provenance
   bundle.
 
 The 12 archives and SBOMs are the checksum subjects. The 14 provenance subjects
@@ -49,6 +49,15 @@ directories work without it, but scanning a repository that contains `.git`
 invokes the host `git` executable for tracked/ignored authority and fails
 closed (`safe_inventory_git_unavailable`) when it is absent.
 
+A directory with no Git repository has no ignore authority at all: AOCI reads
+`.gitignore` only through Git and does not read `.dvignore`, `.hgignore`, or
+other version-control ignore files, so build output, logs, and generated files
+under the root can become index candidates. `aoci init` warns about this before
+the first scan, and for a new project its Scope Proposal line lists the largest
+directories. Exclude the ones that are not source with `aoci scope rule add`
+before the first `aoci scan`
+([Managed Scope](managed-scope-and-budget.md)).
+
 ### Basic installation: archive checksum and binary identity
 
 Download the archive for the current operating system and CPU architecture plus
@@ -59,14 +68,14 @@ run `aoci --version`.
 For a downloaded POSIX archive:
 
 ```bash
-ARCHIVE=aoci_0.2.0-rc2_linux_amd64.tar.gz # choose the actual platform asset
+ARCHIVE=aoci_0.2.0-rc3_linux_amd64.tar.gz # choose the actual platform asset
 grep "  ${ARCHIVE}$" SHA256SUMS | sha256sum -c -
 ```
 
 For a downloaded Windows archive, compare the matching `SHA256SUMS` value with:
 
 ```powershell
-$Archive = "aoci_0.2.0-rc2_windows_amd64.zip" # choose the actual architecture
+$Archive = "aoci_0.2.0-rc3_windows_amd64.zip" # choose the actual architecture
 $Expected = ((Select-String -Path .\SHA256SUMS -Pattern "  $([regex]::Escape($Archive))$").Line -split '\s+')[0]
 $Actual = (Get-FileHash -Algorithm SHA256 $Archive).Hash.ToLowerInvariant()
 if ($Actual -ne $Expected) { throw "archive checksum mismatch" }
@@ -82,7 +91,7 @@ Also download `SHA256SUMS.sigstore.json` and use Cosign to verify that the exact
 Actions OIDC issuer. This does not require GitHub CLI:
 
 ```bash
-TAG=v0.2.0-rc2
+TAG=v0.2.0-rc3
 REPOSITORY=aoci-spec/aoci-code
 CERTIFICATE_IDENTITY="https://github.com/$REPOSITORY/.github/workflows/release.yml@refs/tags/$TAG"
 OIDC_ISSUER=https://token.actions.githubusercontent.com
@@ -121,7 +130,7 @@ remains a separate, explicitly lower assurance level.
 
 ```bash
 REPOSITORY=aoci-spec/aoci-code
-TAG=v0.2.0-rc2
+TAG=v0.2.0-rc3
 VERSION=${TAG#v}
 RELEASE_DIR="$PWD/aoci-code-$VERSION-release"
 CERTIFICATE_IDENTITY="https://github.com/$REPOSITORY/.github/workflows/release.yml@refs/tags/$TAG"

@@ -28,12 +28,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/aoci-spec/aoci-code/internal/baseline"
 	"github.com/aoci-spec/aoci-code/internal/config"
 	afs "github.com/aoci-spec/aoci-code/internal/fs"
+	"github.com/aoci-spec/aoci-code/internal/testkit"
 )
 
 // runInit runs one quiet `aoci init` and returns both outputs and an error built from the exit code.
@@ -481,5 +483,89 @@ func TestInitCodexHooksConflictIsZeroWrite(t *testing.T) {
 				t.Fatalf("冲突预检产生了 Codex 备份或其他文件: %v", codexEntries)
 			}
 		})
+	}
+}
+
+// Without Git there is no ignore authority (#184): init says so, names the
+// index candidate count, and hands the pre-scan exclude command for this root.
+// A Git root, or a container whose sources live in a child Git repository,
+// keeps its ignore files and gets no warning.
+func TestInitWarnsWhenNoGitIgnoreAuthority(t *testing.T) {
+	for _, layout := range []string{"plain", "git", "child"} {
+		t.Run(layout, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), "my repo")
+			if err := os.Mkdir(root, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			source := root
+			switch layout {
+			case "git":
+				testkit.InitGit(t, root)
+			case "child":
+				source = filepath.Join(root, "app")
+				if err := os.Mkdir(source, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				testkit.InitGit(t, source)
+			}
+			testkit.WriteFile(t, source, "main.go", "package main\n")
+			testkit.WriteFile(t, source, "Intermediate/Build/Generated.gen.h", "#pragma once\n")
+			output, _, stderr, code := runCLIPrinted(t, root, "init", "--agent=", "--hooks=false", "--here=false", "--locale=en-US")
+			if code != ExitOK {
+				t.Fatalf("init failed: exit %d\n%s", code, stderr)
+			}
+			warned := strings.Contains(output, "is not a Git repository, so no ignore file applies")
+			if warned != (layout == "plain") {
+				t.Fatalf("%s: warned=%t\n%s", layout, warned, output)
+			}
+			if warned && runtime.GOOS != "windows" && !strings.Contains(output, "--repo '"+root+"' scope") {
+				t.Fatalf("a root with a space must be handed quoted:\n%s", output)
+			}
+			if warned && (!strings.Contains(output, "2 files are index candidates now") ||
+				!strings.Contains(output, "aoci --repo "+shellPathArgument(root)+" scope rule add later --action exclude")) {
+				t.Fatalf("warning must name the count and this root's command:\n%s", output)
+			}
+		})
+	}
+}
+
+// A config written before the first init (database source add, config set)
+// leaves the first scan just as exposed, so init still warns; once a scan has
+// set the Baseline, a re-init does not repeat it.
+func TestInitWarnsWhenConfigPrecedesFirstInit(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "repo")
+	testkit.WriteFile(t, root, "main.go", "package main\n")
+	testkit.WriteFile(t, root, "Intermediate/Build/Generated.gen.h", "#pragma once\n")
+	cfg, err := config.LoadBase(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Save(root, cfg); err != nil {
+		t.Fatal(err)
+	}
+	warning := "is not a Git repository, so no ignore file applies"
+	output, _, stderr, code := runCLIPrinted(t, root, "init", "--agent=", "--hooks=false", "--here=false", "--locale=en-US")
+	if code != ExitOK || !strings.Contains(output, warning) {
+		t.Fatalf("first init after a config must warn: exit %d\n%s\n%s", code, output, stderr)
+	}
+	if _, stderr, code := runCLI(t, root, "scan"); code != ExitOK {
+		t.Fatalf("scan: exit %d\n%s", code, stderr)
+	}
+	output, _, stderr, code = runCLIPrinted(t, root, "init", "--agent=", "--hooks=false", "--here=false")
+	if code != ExitOK || strings.Contains(output, warning) {
+		t.Fatalf("re-init after the first scan must not warn: exit %d\n%s\n%s", code, output, stderr)
+	}
+	// An unreadable Baseline is not a missing one: its first scan happened.
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		return
+	}
+	baselineFile := filepath.Join(root, ".aoci", "baseline.json")
+	if err := os.Chmod(baselineFile, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(baselineFile, 0o644) })
+	output, _, _, _ = runCLIPrinted(t, root, "init", "--agent=", "--hooks=false", "--here=false")
+	if strings.Contains(output, warning) {
+		t.Fatalf("an unreadable Baseline must not be taken for a first scan:\n%s", output)
 	}
 }
