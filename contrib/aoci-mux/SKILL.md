@@ -53,6 +53,9 @@ AOCI 的 MCP server 是**一个进程绑一个仓库**的（仓库在 `--repo` �
 
 - `repos`：显式列（字符串或 `{name,path}`），优先级最高。
 - `discover`：扫这些目录的**下一层**子目录，含 `.aoci/` 或 `aoci.txt` 的算仓库。
+- **外部索引仓库**（`aoci index root set` 建过映射的）在源仓库树里没有任何 AOCI 资产，
+  mux 会额外读 `~/.config/aoci/index-roots.json`（或 `$AOCI_INDEX_ROOTS_FILE`）的
+  `projects` 键，把映射里的源仓库也当成仓库暴露出来 —— 否则它们会从 `repo` 枚举里消失。
 - 名字默认取 basename；重名会加 `-2` / `-3` 后缀。
 - 改完配置**不用重启 dsh**：子进程是懒启动的，下一次调用就会用新列表；
   但 `tools/list`（仓库名枚举）在 server 启动时生成，**枚举变化需要重连**。

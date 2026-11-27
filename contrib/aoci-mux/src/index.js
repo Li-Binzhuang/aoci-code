@@ -71,6 +71,26 @@ function loadConfig() {
   }
 }
 
+/**
+ * 机器级索引根映射（~/.config/aoci/index-roots.json 或 $AOCI_INDEX_ROOTS_FILE）。
+ * 外部索引布局下源仓库树里没有 .aoci/ 与 aoci.txt，但它仍然是 AOCI 仓库：
+ * 资产在映射指向的目录里。
+ */
+function loadIndexRoots() {
+  const explicit = process.env.AOCI_INDEX_ROOTS_FILE
+  const path = explicit
+    ? resolve(explicit)
+    : join(homedir(), '.config', 'aoci', 'index-roots.json')
+  if (!existsSync(path)) return {}
+  try {
+    const raw = JSON.parse(readFileSync(path, 'utf8'))
+    return raw && typeof raw.projects === 'object' && raw.projects ? raw.projects : {}
+  } catch (err) {
+    log(`索引根映射解析失败（${path}）：${err.message}`)
+    return {}
+  }
+}
+
 /** 一个目录是不是 AOCI 仓库：有 .aoci/ 或 aoci.txt。 */
 function isAociRepo(dir) {
   try {
@@ -114,6 +134,9 @@ function resolveRepos(config) {
       if (isAociRepo(dir)) add(dir)
     }
   }
+
+  // 外部索引仓库：源仓库树里没有任何 AOCI 资产，但映射说明它是受管仓库。
+  for (const source of Object.keys(loadIndexRoots())) add(source)
 
   // 名字去重（同名仓库加 -2 / -3 后缀）
   const seen = new Map()
