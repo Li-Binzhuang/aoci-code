@@ -13,6 +13,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"github.com/aoci-spec/aoci-code/internal/baseline"
 	"github.com/aoci-spec/aoci-code/internal/codebatch"
 	"github.com/aoci-spec/aoci-code/internal/cognition"
@@ -346,7 +347,7 @@ func loadOptimizationCurrentBatch(root string, loaded *cognitionRepoCtx, facts *
 		// change, but the write binds raw bytes: a receipt replayed over them
 		// was refused forever. A stale source makes the caller plan afresh
 		// (audit G3-07).
-		if live, hashErr := baseline.HashFile(filepath.Join(root, filepath.FromSlash(target.Path))); hashErr != nil || live.SHA256 != target.SourceSHA256 {
+		if live, hashErr := baseline.HashFile(filepath.Join(assetroot.SourceOrAsset(root, target.Path))); hashErr != nil || live.SHA256 != target.SourceSHA256 {
 			return codebatch.Plan{}, cognitionoptimization.Selection{}, fmt.Errorf("optimization candidate source is stale: %s", target.Path)
 		}
 		entries = append(entries, cognitionoptimization.AlignedEntry{ObjectRef: target.ObjectRef, Path: target.Path,
@@ -389,7 +390,7 @@ func optimizationAlignedEntries(root string, thresholds *index.EScaleThresholds,
 		if object.Entry == nil || object.Entry.RelPath == "" {
 			return nil, fmt.Errorf("code object %s has no repository path", object.CanonicalRef)
 		}
-		fingerprint, err := baseline.HashFile(filepath.Join(root, filepath.FromSlash(object.Entry.RelPath)))
+		fingerprint, err := baseline.HashFile(filepath.Join(assetroot.SourceOrAsset(root, object.Entry.RelPath)))
 		if err != nil {
 			return nil, fmt.Errorf("hash %s: %w", object.CanonicalRef, err)
 		}
@@ -445,7 +446,7 @@ func optimizationEScaleMismatch(root string, thresholds *index.EScaleThresholds,
 	if thresholds == nil || rel == "" || !index.ShouldCheckEScalePath(rel) {
 		return false
 	}
-	lines, err := afs.CountFileLines(filepath.Join(root, filepath.FromSlash(rel)))
+	lines, err := afs.CountFileLines(filepath.Join(assetroot.SourceOrAsset(root, rel)))
 	if err != nil {
 		return false
 	}
@@ -805,7 +806,7 @@ func replaceOpenOptimizationPass(root string, code *cognition.Asset, stored cogn
 	if pending, pendingErr := cognitiontxn.Pending(root); pendingErr != nil || len(pending) != 0 {
 		return cognitionoptimization.StoredCheckpoint{}, fmt.Errorf("cognition_optimization_transaction_pending")
 	}
-	if current, readErr := os.ReadFile(filepath.Join(root, filepath.FromSlash(code.Descriptor.Path))); readErr != nil || codebatch.BytesSHA256(current) != code.SHA256 {
+	if current, readErr := os.ReadFile(filepath.Join(assetroot.Root(root), filepath.FromSlash(code.Descriptor.Path))); readErr != nil || codebatch.BytesSHA256(current) != code.SHA256 {
 		return cognitionoptimization.StoredCheckpoint{}, fmt.Errorf("cognition_optimization_volume_moved")
 	}
 	replaced, err := cognitionoptimization.ReplaceOpen(root, stored.SHA256, create)

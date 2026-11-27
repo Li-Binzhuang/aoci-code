@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"io"
 	"os"
 	"path/filepath"
@@ -155,7 +156,7 @@ func resolveBatchRecovery(root string, set *cognition.Set, ordered []normalizedA
 }
 
 func atomicBatchRecoveryPath(root, batchKey string) string {
-	return filepath.Join(root, ".aoci", "transactions", "entries-"+batchKey+".json")
+	return filepath.Join(assetroot.Root(root), ".aoci", "transactions", "entries-"+batchKey+".json")
 }
 
 func saveAtomicBatchRecovery(root string, recovery atomicBatchRecovery) error {
@@ -409,7 +410,7 @@ func RollbackUpdateEntriesAtomicRecovery(root string, items []AtomicUpdateItem) 
 	if guardID, _ := externalGuardMismatch(root, plan.changeEnvelope); guardID != "" {
 		return fmt.Errorf("entries_rollback_guard_changed: %s", guardID)
 	}
-	baselinePath := filepath.Join(root, ".aoci", "baseline.json")
+	baselinePath := filepath.Join(assetroot.Root(root), ".aoci", "baseline.json")
 	if recovery.BaselinePreState == "present" {
 		info, statErr := os.Lstat(baselinePath)
 		if statErr != nil || !info.Mode().IsRegular() {
@@ -424,7 +425,7 @@ func RollbackUpdateEntriesAtomicRecovery(root string, items []AtomicUpdateItem) 
 	}
 	states := make([]string, len(recovery.Assets))
 	for index, asset := range recovery.Assets {
-		path := filepath.Join(root, filepath.FromSlash(asset.Path))
+		path := filepath.Join(assetroot.SourceOrAsset(root, asset.Path))
 		if err := afs.SettlePendingAtomicWriteCAS(path); err != nil {
 			return fmt.Errorf("entries_rollback_exchange_unsettled: %s: %v", asset.VolumeID, err)
 		}
@@ -450,12 +451,12 @@ func RollbackUpdateEntriesAtomicRecovery(root string, items []AtomicUpdateItem) 
 			continue
 		}
 		asset := recovery.Assets[index]
-		if err := afs.AtomicWriteCAS(filepath.Join(root, filepath.FromSlash(asset.Path)), asset.Preimage, asset.PostSHA256); err != nil {
+		if err := afs.AtomicWriteCAS(filepath.Join(assetroot.SourceOrAsset(root, asset.Path)), asset.Preimage, asset.PostSHA256); err != nil {
 			return fmt.Errorf("entries_rollback_write_failed: %s: %w", asset.VolumeID, err)
 		}
 	}
 	for _, asset := range recovery.Assets {
-		current, hashErr := baseline.HashFile(filepath.Join(root, filepath.FromSlash(asset.Path)))
+		current, hashErr := baseline.HashFile(filepath.Join(assetroot.SourceOrAsset(root, asset.Path)))
 		if hashErr != nil || current.SHA256 != asset.PreSHA256 {
 			return fmt.Errorf("entries_rollback_postcondition_failed: %s", asset.VolumeID)
 		}

@@ -11,6 +11,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 )
 
 // ErrNoRepoRoot means no repository root was located (the caller maps it to exit code 3 = configuration error)
@@ -66,7 +68,8 @@ func ascendFind(dir, marker string) (string, bool) {
 
 // Paths is the set of absolute paths of the runtime artifacts inside a repository.
 type Paths struct {
-	Root             string // repository root
+	Root             string // repository root (source)
+	IndexRoot        string // directory holding the formal assets; equals Root for the legacy layout
 	AOCIDir          string // .aoci/
 	IndexPath        string // index file (may be overridden by config.index_path)
 	BaselinePath     string // baseline fingerprints
@@ -84,12 +87,16 @@ func AOCIPaths(root, indexRel string) Paths {
 		indexRel = ".aoci/index.txt"
 	}
 
-	dir := filepath.Join(root, ".aoci")
+	// The source root keeps its identity: Baseline paths, code Entry identities and
+	// every source read stay repository-relative. Only the formal assets move.
+	assetRoot := assetroot.Root(root)
+	dir := filepath.Join(assetRoot, ".aoci")
 
 	return Paths{
 		Root:             root,
+		IndexRoot:        assetRoot,
 		AOCIDir:          dir,
-		IndexPath:        filepath.Join(root, filepath.FromSlash(indexRel)),
+		IndexPath:        filepath.Join(assetRoot, filepath.FromSlash(indexRel)),
 		BaselinePath:     filepath.Join(dir, "baseline.json"),
 		ConfigPath:       filepath.Join(dir, "config.json"),
 		CurationPath:     filepath.Join(dir, "curation.json"),

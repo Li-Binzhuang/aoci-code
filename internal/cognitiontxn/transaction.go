@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -124,7 +125,7 @@ type StagedPostimage struct {
 // Pending reports every active top-level Cognition transaction intent. The
 // history directory and per-transaction receipt directories are not active.
 func Pending(root string) ([]PendingTransaction, error) {
-	entries, err := os.ReadDir(filepath.Join(root, ".aoci", "transactions"))
+	entries, err := os.ReadDir(filepath.Join(assetroot.Root(root), ".aoci", "transactions"))
 	if errors.Is(err, os.ErrNotExist) {
 		return []PendingTransaction{}, nil
 	}
@@ -203,7 +204,7 @@ func EnsureRuntimeBoundary(root, relativePath string, data []byte) error {
 			return err
 		}
 	}
-	path := filepath.Join(root, filepath.FromSlash(relativePath))
+	path := filepath.Join(assetroot.SourceOrAsset(root, relativePath))
 	if info, err := os.Lstat(path); err == nil {
 		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 			return fmt.Errorf("runtime_boundary_wrong_type")
@@ -260,7 +261,7 @@ func Stage(root, operation, transactionID string, posts []Postimage, fault func(
 			return nil, fmt.Errorf("staging_postimage_identity_invalid: %s", post.Path)
 		}
 		rel := filepath.ToSlash(filepath.Join(base, "staging", fmt.Sprintf("%02d.post", index)))
-		path := filepath.Join(root, filepath.FromSlash(rel))
+		path := filepath.Join(assetroot.SourceOrAsset(root, rel))
 		state, _, err := Classify(path, "", post.SHA, true)
 		if err != nil {
 			return nil, err
@@ -295,7 +296,7 @@ func ReadStaged(root string, staged []StagedPostimage, targetPath string) ([]byt
 		if item.Path != targetPath {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(item.StagingRel)))
+		data, err := os.ReadFile(filepath.Join(assetroot.SourceOrAsset(root, item.StagingRel)))
 		if err != nil || SHA256(data) != item.SHA256 || int64(len(data)) != item.ByteSize {
 			return nil, fmt.Errorf("staging_invalid: %s", targetPath)
 		}
@@ -354,7 +355,7 @@ func SettleTargets(root string, relativePaths ...string) error {
 		if rel == "" {
 			continue
 		}
-		if err := afs.SettlePendingAtomicWriteCAS(filepath.Join(root, filepath.FromSlash(rel))); err != nil {
+		if err := afs.SettlePendingAtomicWriteCAS(filepath.Join(assetroot.SourceOrAsset(root, rel))); err != nil {
 			return fmt.Errorf("cognition_exchange_unsettled: %s: %w", rel, err)
 		}
 	}

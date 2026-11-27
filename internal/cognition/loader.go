@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	afs "github.com/aoci-spec/aoci-code/internal/fs"
 	"github.com/aoci-spec/aoci-code/internal/index"
 	"github.com/aoci-spec/aoci-code/internal/machinecontract"
@@ -22,7 +23,7 @@ var canonicalDescriptors = canonicalDescriptorMap()
 // Load reads the configured aoci.txt once and selects a layout only by the
 // exact Root marker. A damaged marker is an error, never a legacy fallback.
 func Load(repositoryRoot, indexPath string) (*Set, error) {
-	rootPath := filepath.Join(repositoryRoot, filepath.FromSlash(indexPath))
+	rootPath := filepath.Join(assetroot.Root(repositoryRoot), filepath.FromSlash(indexPath))
 	raw, err := os.ReadFile(rootPath)
 	if err != nil {
 		return nil, err
@@ -61,7 +62,7 @@ func DetectLayout(raw []byte) (string, error) {
 // the one answer Managed Scope evaluation takes for "is this a Volumes
 // repository", so the formal-asset pin never reaches a Legacy index file.
 func RootLayout(repositoryRoot string) string {
-	file, err := os.Open(filepath.Join(repositoryRoot, "aoci.txt"))
+	file, err := os.Open(filepath.Join(assetroot.Root(repositoryRoot), "aoci.txt"))
 	if err != nil {
 		return ""
 	}
@@ -102,7 +103,7 @@ func loadVolumes(repositoryRoot, indexPath string, rootRaw []byte) (*Set, error)
 		Root:    Asset{Descriptor: Descriptor{ID: "root", Kind: "root", Path: indexPath, FormatVersion: "root-manifest-v1"}, State: AssetPresent, SHA256: digestBytes(rootRaw), Raw: rootRaw},
 		Volumes: map[string]*Asset{},
 	}
-	rootPath := filepath.Join(repositoryRoot, filepath.FromSlash(indexPath))
+	rootPath := filepath.Join(assetroot.Root(repositoryRoot), filepath.FromSlash(indexPath))
 	if info, err := os.Lstat(rootPath); err != nil || !info.Mode().IsRegular() {
 		message := "Volumes v1 Root must be a regular file and may not be a symlink"
 		if err != nil {
@@ -181,7 +182,7 @@ func loadVolumes(repositoryRoot, indexPath string, rootRaw []byte) (*Set, error)
 		if set.Volumes[id] != nil {
 			continue
 		}
-		candidate := filepath.Join(repositoryRoot, filepath.FromSlash(canonicalDescriptors[id].Path))
+		candidate := filepath.Join(assetroot.Root(repositoryRoot), filepath.FromSlash(canonicalDescriptors[id].Path))
 		if info, err := os.Lstat(candidate); err == nil && !info.IsDir() {
 			set.Warnings = append(set.Warnings, Finding{Code: "unmanaged_volume_candidate", AssetID: id, Message: canonicalDescriptors[id].Path + " exists but is not declared by the Root and was not loaded"})
 		}
@@ -310,7 +311,7 @@ func loadVolumeAsset(repositoryRoot string, asset *Asset, sq *index.SQuotaThresh
 	if asset.Descriptor.ID == "" {
 		return
 	}
-	fullPath := filepath.Join(repositoryRoot, filepath.FromSlash(asset.Descriptor.Path))
+	fullPath := filepath.Join(assetroot.Root(repositoryRoot), filepath.FromSlash(asset.Descriptor.Path))
 	info, err := os.Lstat(fullPath)
 	if err != nil {
 		code := "volume_read_failed"

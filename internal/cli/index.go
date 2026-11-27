@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/aoci-spec/aoci-code/internal/cognition"
@@ -32,6 +31,7 @@ func init() {
 	indexCommand.AddCommand(newIndexScoreCmd())
 	indexCommand.AddCommand(newIndexAgentCmd())
 	indexCommand.AddCommand(newIndexRelocateCmd())
+	indexCommand.AddCommand(newIndexRootCmd())
 
 	registerCommand(indexCommand)
 }
@@ -41,10 +41,7 @@ func loadIndexForCLI(
 	repoRoot string,
 	cfg *config.Config,
 ) (*index.Document, string, error) {
-	indexPath := filepath.Join(
-		repoRoot,
-		cfg.IndexPath,
-	)
+	indexPath := config.AOCIPaths(repoRoot, cfg.IndexPath).IndexPath
 
 	set, err := loadCognitionSetForCLI(repoRoot, cfg)
 	if err != nil {

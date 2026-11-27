@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"os"
 	"path/filepath"
 
@@ -198,7 +199,7 @@ func advanceTransaction(root string, intent *RecoveryIntent, resuming bool) (*Ap
 		if err != nil {
 			return nil, err
 		}
-		if err := afs.AtomicCreateCASMode(filepath.Join(root, filepath.FromSlash(target.Path)), data, 0o644); err != nil {
+		if err := afs.AtomicCreateCASMode(filepath.Join(assetroot.SourceOrAsset(root, target.Path)), data, 0o644); err != nil {
 			return nil, fmt.Errorf("migration_atomic_create_failed[%s]: %w", target.Path, err)
 		}
 		if err := migrationFault("after_publish_" + target.AssetID); err != nil {
@@ -224,7 +225,7 @@ func advanceTransaction(root string, intent *RecoveryIntent, resuming bool) (*Ap
 		if err != nil {
 			return nil, err
 		}
-		if err := afs.AtomicWriteCAS(filepath.Join(root, "aoci.txt"), data, intent.Envelope.Root.PreimageSHA256); err != nil {
+		if err := afs.AtomicWriteCAS(filepath.Join(assetroot.Root(root), "aoci.txt"), data, intent.Envelope.Root.PreimageSHA256); err != nil {
 			return nil, fmt.Errorf("migration_root_cas_failed: %w", err)
 		}
 		if err := migrationFault("after_publish_root"); err != nil {
@@ -250,7 +251,7 @@ func advanceTransaction(root string, intent *RecoveryIntent, resuming bool) (*Ap
 		if err != nil {
 			return nil, err
 		}
-		if err := afs.AtomicWriteCAS(filepath.Join(root, ".aoci", "baseline.json"), data, intent.Envelope.Baseline.PreimageSHA256); err != nil {
+		if err := afs.AtomicWriteCAS(filepath.Join(assetroot.Root(root), ".aoci", "baseline.json"), data, intent.Envelope.Baseline.PreimageSHA256); err != nil {
 			return nil, fmt.Errorf("migration_baseline_cas_failed: %w", err)
 		}
 		if err := migrationFault("after_publish_baseline"); err != nil {
@@ -326,7 +327,7 @@ func verifyDormantVolumes(root string, envelope *ApplyEnvelope) error {
 		return fmt.Errorf("migration_dormant_volume_projection_invalid")
 	}
 	for _, target := range envelope.VolumeTargets {
-		state, _, err := cognitiontxn.Classify(filepath.Join(root, filepath.FromSlash(target.Path)), "", target.PostSHA256, true)
+		state, _, err := cognitiontxn.Classify(filepath.Join(assetroot.SourceOrAsset(root, target.Path)), "", target.PostSHA256, true)
 		if err != nil || state != cognitiontxn.StatePostimage {
 			return fmt.Errorf("migration_dormant_volume_invalid: %s", target.Path)
 		}
@@ -549,29 +550,29 @@ func loadResultAt(path, transactionID string) (*ApplyResult, error) {
 }
 
 func intentPath(root, transactionID string) string {
-	return filepath.Join(root, ".aoci", "transactions", "migration-"+transactionID+".json")
+	return filepath.Join(assetroot.Root(root), ".aoci", "transactions", "migration-"+transactionID+".json")
 }
 
 func archivePath(root, transactionID string) string {
-	return filepath.Join(root, ".aoci", "transactions", "history", "migration-"+transactionID+".json")
+	return filepath.Join(assetroot.Root(root), ".aoci", "transactions", "history", "migration-"+transactionID+".json")
 }
 
 func snapshotPath(root, transactionID string) string {
-	return filepath.Join(root, ".aoci", "transactions", "migration-"+transactionID, "snapshot.json")
+	return filepath.Join(assetroot.Root(root), ".aoci", "transactions", "migration-"+transactionID, "snapshot.json")
 }
 
 func snapshotArchivePath(root, transactionID string) string {
-	return filepath.Join(root, ".aoci", "transactions", "history", "migration-"+transactionID+".snapshot.json")
+	return filepath.Join(assetroot.Root(root), ".aoci", "transactions", "history", "migration-"+transactionID+".snapshot.json")
 }
 
 func receiptPath(root, transactionID string) string {
-	return filepath.Join(root, ".aoci", "transactions", "migration-"+transactionID, "receipt.json")
+	return filepath.Join(assetroot.Root(root), ".aoci", "transactions", "migration-"+transactionID, "receipt.json")
 }
 
 func resultPath(root, transactionID string) string {
-	return filepath.Join(root, ".aoci", "transactions", "migration-"+transactionID, "result.json")
+	return filepath.Join(assetroot.Root(root), ".aoci", "transactions", "migration-"+transactionID, "result.json")
 }
 
 func rollbackPath(root, transactionID string) string {
-	return filepath.Join(root, ".aoci", "transactions", "migration-"+transactionID, "rollback.json")
+	return filepath.Join(assetroot.Root(root), ".aoci", "transactions", "migration-"+transactionID, "rollback.json")
 }

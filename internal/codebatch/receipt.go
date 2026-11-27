@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"io"
 	"os"
 	"path/filepath"
@@ -260,7 +261,7 @@ func matchSubmission(root string, receipt Receipt, submissions []Submission) err
 // distinguish a copied authoring_batch.batch_identity from the Code domain's
 // actual batch id without accepting a guessed or stale receipt.
 func resolveExactSubmissionReceipt(root, compositeIdentity, scopePolicyIdentity, codeVolumePath, codeVolumeSHA256 string, submissions []Submission, allowPostimage bool) (Receipt, bool) {
-	directory := filepath.Join(root, ".aoci", "drafts", "code-cognition")
+	directory := filepath.Join(assetroot.Root(root), ".aoci", "drafts", "code-cognition")
 	entries, err := os.ReadDir(directory)
 	if err != nil {
 		return Receipt{}, false
@@ -298,7 +299,7 @@ func receiptSourcesCurrent(root string, receipt Receipt) bool {
 		if !isManagedRegularFile(root, target.Path) {
 			return false
 		}
-		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(target.Path)))
+		data, err := os.ReadFile(filepath.Join(assetroot.SourceOrAsset(root, target.Path)))
 		if err != nil {
 			return false
 		}
@@ -485,12 +486,12 @@ func preparePlan(compositeIdentity, scopePolicyIdentity, codeVolumePath, codeVol
 		Targets: selectedTargets, LogicalPlan: logical}
 	remaining := len(all) - len(selected)
 	return Plan{Version: Version, PlanID: planID, BatchID: batchID, CompositeIdentity: compositeIdentity,
-			ScopePolicyIdentity: scopePolicyIdentity, CodeVolumePath: codeVolumePath, CodeVolumeSHA256: codeVolumeSHA256,
-			TotalTargets: len(all), MaxEntries: limit, Included: len(selected), Remaining: remaining,
-			CompleteCandidateSetForBatch: true, ContinuationRequired: remaining > 0, Candidates: planCandidates,
-			NextAction: "author_complete_current_machine_batch", LogicalPlan: logical}, func(root string) error {
-			return saveReceipt(root, receipt)
-		}
+		ScopePolicyIdentity: scopePolicyIdentity, CodeVolumePath: codeVolumePath, CodeVolumeSHA256: codeVolumeSHA256,
+		TotalTargets: len(all), MaxEntries: limit, Included: len(selected), Remaining: remaining,
+		CompleteCandidateSetForBatch: true, ContinuationRequired: remaining > 0, Candidates: planCandidates,
+		NextAction: "author_complete_current_machine_batch", LogicalPlan: logical}, func(root string) error {
+		return saveReceipt(root, receipt)
+	}
 }
 
 func saveReceipt(root string, receipt Receipt) error {
@@ -628,11 +629,11 @@ const (
 )
 
 func receiptPath(root, batchID string) string {
-	return filepath.Join(root, ".aoci", "drafts", "code-cognition", receiptPrefix+batchID+".json")
+	return filepath.Join(assetroot.Root(root), ".aoci", "drafts", "code-cognition", receiptPrefix+batchID+".json")
 }
 
 func legacyReceiptPath(root, batchID string) string {
-	return filepath.Join(root, ".aoci", "drafts", "code-cognition", legacyReceiptPrefix+batchID+".json")
+	return filepath.Join(assetroot.Root(root), ".aoci", "drafts", "code-cognition", legacyReceiptPrefix+batchID+".json")
 }
 
 func encodeTargets(targets []Target, includeCandidateID bool) string {

@@ -4,6 +4,7 @@ package mcptools
 import (
 	"path/filepath"
 
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"github.com/aoci-spec/aoci-code/internal/baseline"
 	"github.com/aoci-spec/aoci-code/internal/codebatch"
 	"github.com/aoci-spec/aoci-code/internal/cognition"
@@ -262,7 +263,7 @@ func inspectCognitionVolumeAlignmentWithSemantic(
 			continue
 		}
 		volumePath := asset.Descriptor.Path
-		current, hashErr := baseline.HashFile(filepath.Join(root, filepath.FromSlash(volumePath)))
+		current, hashErr := baseline.HashFile(filepath.Join(assetroot.SourceOrAsset(root, volumePath)))
 		stored, ok := state.Files[volumePath]
 		// The same equivalence governance uses: a Volume that differs from its
 		// Baseline record only by line endings is aligned under the team's

@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"github.com/aoci-spec/aoci-code/internal/baseline"
 	"github.com/aoci-spec/aoci-code/internal/cognition"
 	"github.com/aoci-spec/aoci-code/internal/config"
@@ -204,7 +205,7 @@ func countSourceLines(root string, paths []string) (projectedLines map[string]in
 	cache := baseline.OpenFingerprintCache(root)
 	projectedLines = make(map[string]int, len(paths))
 	for _, path := range paths {
-		absolute := filepath.Join(root, filepath.FromSlash(path))
+		absolute := filepath.Join(assetroot.SourceOrAsset(root, path))
 		var count int
 		var known bool
 		eligible := cache.Enabled() && index.ShouldCheckEScalePath(path)

@@ -14,6 +14,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"io"
 	"os"
 	"os/exec"
@@ -590,7 +591,7 @@ func createFixture(binary, root string, files, threshold int) (string, error) {
 	if !aligned {
 		return "", errors.New("fixture authoring did not align within eight batches")
 	}
-	if err := os.Remove(filepath.Join(root, ".aoci", "ledger.jsonl")); err != nil && !os.IsNotExist(err) {
+	if err := os.Remove(filepath.Join(assetroot.Root(root), ".aoci", "ledger.jsonl")); err != nil && !os.IsNotExist(err) {
 		return "", err
 	}
 	if evidence, err := runCommandAt(root, "git", "add", "-A"); err != nil {
@@ -697,7 +698,7 @@ func collectAlignment(binary, root string, report *experimentReport) error {
 }
 
 func inspectLedger(root string, report experimentReport) (ledgerEvidence, error) {
-	file, err := os.Open(filepath.Join(root, ".aoci", "ledger.jsonl"))
+	file, err := os.Open(filepath.Join(assetroot.Root(root), ".aoci", "ledger.jsonl"))
 	if err != nil {
 		return ledgerEvidence{}, err
 	}

@@ -3,6 +3,7 @@ package migrationapply
 import (
 	"errors"
 	"fmt"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -90,13 +91,13 @@ func exactMigrationPostimages(root string, envelope *ApplyEnvelope) ([]SnapshotP
 	result := make([]SnapshotPreimage, 0, len(targets)+1)
 	risks := []string{}
 	for _, target := range targets {
-		state, actual, err := cognitiontxn.Classify(filepath.Join(root, filepath.FromSlash(target.Path)), "", target.PostSHA256, true)
+		state, actual, err := cognitiontxn.Classify(filepath.Join(assetroot.SourceOrAsset(root, target.Path)), "", target.PostSHA256, true)
 		if err != nil || state != cognitiontxn.StatePostimage {
 			risks = append(risks, "formal_postimage_drift:"+target.Path)
 		}
 		result = append(result, SnapshotPreimage{Path: target.Path, State: state, SHA256: actual, ByteSize: target.ByteSize, FileMode: target.FileMode})
 	}
-	state, actual, err := cognitiontxn.Classify(filepath.Join(root, ".aoci", "baseline.json"), "", envelope.Baseline.PostSHA256, true)
+	state, actual, err := cognitiontxn.Classify(filepath.Join(assetroot.Root(root), ".aoci", "baseline.json"), "", envelope.Baseline.PostSHA256, true)
 	if err != nil || state != cognitiontxn.StatePostimage {
 		risks = append(risks, "formal_postimage_drift:.aoci/baseline.json")
 	}
@@ -311,8 +312,8 @@ func ReversalStatus(root, transactionID string) (*TransactionStatus, error) {
 		TransactionID: transactionID, Status: machinecontract.CognitionMigrationStatusRecoveryRequiredVolumes,
 		ActiveLayout: "volumes", RecoveryPending: active, Targets: []TargetStatus{}, NextActions: []string{"resume"}, NetworkAccessed: false}
 	conflict := false
-	rootState, rootActual, _ := cognitiontxn.Classify(filepath.Join(absRoot, "aoci.txt"), intent.Envelope.Root.PostSHA256, intent.Envelope.Snapshot.LegacySHA256, false)
-	baselineState, baselineActual, _ := cognitiontxn.Classify(filepath.Join(absRoot, ".aoci", "baseline.json"), intent.Envelope.Baseline.PostSHA256, intent.Envelope.Snapshot.BaselineSHA256, false)
+	rootState, rootActual, _ := cognitiontxn.Classify(filepath.Join(assetroot.Root(absRoot), "aoci.txt"), intent.Envelope.Root.PostSHA256, intent.Envelope.Snapshot.LegacySHA256, false)
+	baselineState, baselineActual, _ := cognitiontxn.Classify(filepath.Join(assetroot.Root(absRoot), ".aoci", "baseline.json"), intent.Envelope.Baseline.PostSHA256, intent.Envelope.Snapshot.BaselineSHA256, false)
 	status.Targets = append(status.Targets,
 		TargetStatus{Path: "aoci.txt", Kind: "root", DiskState: rootState, ActualSHA256: rootActual},
 		TargetStatus{Path: ".aoci/baseline.json", Kind: "baseline", DiskState: baselineState, ActualSHA256: baselineActual})
@@ -336,7 +337,7 @@ func ReversalStatus(root, transactionID string) (*TransactionStatus, error) {
 			continue
 		}
 		sourceState, actual, _ := cognitiontxn.Classify(filepath.Join(absRoot, relative), "", target.PostSHA256, true)
-		archiveState, _, _ := cognitiontxn.Classify(filepath.Join(absRoot, ".aoci", "transactions", "reversal-"+transactionID, "recovered", fmt.Sprintf("%02d-%s", index, filepath.Base(relative))), "", target.PostSHA256, true)
+		archiveState, _, _ := cognitiontxn.Classify(filepath.Join(assetroot.Root(absRoot), ".aoci", "transactions", "reversal-"+transactionID, "recovered", fmt.Sprintf("%02d-%s", index, filepath.Base(relative))), "", target.PostSHA256, true)
 		diskState := cognitiontxn.StateUnknown
 		if sourceState == cognitiontxn.StatePostimage && archiveState == cognitiontxn.StatePreimage {
 			diskState = cognitiontxn.StatePreimage
@@ -379,11 +380,11 @@ func advanceReversal(root string, intent *reversalRecovery, resuming bool) (*App
 			return nil, err
 		}
 	}
-	rootState, _, err := cognitiontxn.Classify(filepath.Join(root, "aoci.txt"), intent.Envelope.Root.PostSHA256, intent.Envelope.Snapshot.LegacySHA256, false)
+	rootState, _, err := cognitiontxn.Classify(filepath.Join(assetroot.Root(root), "aoci.txt"), intent.Envelope.Root.PostSHA256, intent.Envelope.Snapshot.LegacySHA256, false)
 	if err != nil || (rootState != cognitiontxn.StatePreimage && rootState != cognitiontxn.StatePostimage) {
 		return nil, fmt.Errorf("migration_reversal_recovery_conflict: aoci.txt")
 	}
-	baselineState, _, err := cognitiontxn.Classify(filepath.Join(root, ".aoci", "baseline.json"), intent.Envelope.Baseline.PostSHA256, intent.Envelope.Snapshot.BaselineSHA256, false)
+	baselineState, _, err := cognitiontxn.Classify(filepath.Join(assetroot.Root(root), ".aoci", "baseline.json"), intent.Envelope.Baseline.PostSHA256, intent.Envelope.Snapshot.BaselineSHA256, false)
 	if err != nil || (baselineState != cognitiontxn.StatePreimage && baselineState != cognitiontxn.StatePostimage) {
 		return nil, fmt.Errorf("migration_reversal_recovery_conflict: .aoci/baseline.json")
 	}
@@ -395,7 +396,7 @@ func advanceReversal(root string, intent *reversalRecovery, resuming bool) (*App
 		if err := migrationFault("before_reversal_root"); err != nil {
 			return nil, err
 		}
-		if err := afs.AtomicWriteCAS(filepath.Join(root, "aoci.txt"), data, intent.Envelope.Root.PostSHA256); err != nil {
+		if err := afs.AtomicWriteCAS(filepath.Join(assetroot.Root(root), "aoci.txt"), data, intent.Envelope.Root.PostSHA256); err != nil {
 			return nil, err
 		}
 		if err := migrationFault("after_reversal_root"); err != nil {
@@ -410,14 +411,14 @@ func advanceReversal(root string, intent *reversalRecovery, resuming bool) (*App
 		if err := migrationFault("before_reversal_baseline"); err != nil {
 			return nil, err
 		}
-		if err := afs.AtomicWriteCAS(filepath.Join(root, ".aoci", "baseline.json"), data, intent.Envelope.Baseline.PostSHA256); err != nil {
+		if err := afs.AtomicWriteCAS(filepath.Join(assetroot.Root(root), ".aoci", "baseline.json"), data, intent.Envelope.Baseline.PostSHA256); err != nil {
 			return nil, err
 		}
 		if err := migrationFault("after_reversal_baseline"); err != nil {
 			return nil, err
 		}
 	}
-	archiveDir := filepath.Join(root, ".aoci", "transactions", "reversal-"+intent.TransactionID, "recovered")
+	archiveDir := filepath.Join(assetroot.Root(root), ".aoci", "transactions", "reversal-"+intent.TransactionID, "recovered")
 	if err := cognitiontxn.EnsureSafeDirectory(root, filepath.ToSlash(filepath.Join(".aoci", "transactions", "reversal-"+intent.TransactionID, "recovered"))); err != nil {
 		return nil, err
 	}
@@ -587,13 +588,13 @@ func loadReversalRecovery(path, transactionID string) (*reversalRecovery, error)
 }
 
 func reversalIntentPath(root, transactionID string) string {
-	return filepath.Join(root, ".aoci", "transactions", "reversal-"+transactionID+".json")
+	return filepath.Join(assetroot.Root(root), ".aoci", "transactions", "reversal-"+transactionID+".json")
 }
 
 func reversalArchivePath(root, transactionID string) string {
-	return filepath.Join(root, ".aoci", "transactions", "history", "reversal-"+transactionID+".json")
+	return filepath.Join(assetroot.Root(root), ".aoci", "transactions", "history", "reversal-"+transactionID+".json")
 }
 
 func reversalResultPath(root, transactionID string) string {
-	return filepath.Join(root, ".aoci", "transactions", "reversal-"+transactionID, "result.json")
+	return filepath.Join(assetroot.Root(root), ".aoci", "transactions", "reversal-"+transactionID, "result.json")
 }

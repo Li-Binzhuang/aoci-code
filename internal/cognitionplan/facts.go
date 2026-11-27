@@ -3,6 +3,7 @@ package cognitionplan
 import (
 	"errors"
 	"fmt"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"github.com/aoci-spec/aoci-code/internal/cognitiontxn"
 	"os"
 	"path/filepath"
@@ -196,7 +197,7 @@ func collectFacts(options Options) (*repositoryFacts, error) {
 }
 
 func inspectLayout(root string) (string, []byte, string, error) {
-	path := filepath.Join(root, "aoci.txt")
+	path := filepath.Join(assetroot.Root(root), "aoci.txt")
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		identity := newIdentity("layout")
@@ -263,7 +264,7 @@ func OfficialMinimalSkeleton(root string, raw []byte) (bool, error) {
 }
 
 func inspectBaseline(root string) (string, bool, error) {
-	path := filepath.Join(root, ".aoci", "baseline.json")
+	path := filepath.Join(assetroot.Root(root), ".aoci", "baseline.json")
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		identity := newIdentity("baseline")
@@ -511,7 +512,7 @@ func recommendedKinds(inventory []InventoryObject, evidence []EvidenceObject, so
 func snapshotFormalAssets(root string) ([]FormalAssetState, error) {
 	states := make([]FormalAssetState, 0, len(formalAssetPaths))
 	for _, rel := range formalAssetPaths {
-		path := filepath.Join(root, filepath.FromSlash(rel))
+		path := filepath.Join(assetroot.SourceOrAsset(root, rel))
 		info, err := os.Lstat(path)
 		if errors.Is(err, os.ErrNotExist) {
 			states = append(states, FormalAssetState{Path: rel, Exists: false, SHA256: hashBytes(nil)})

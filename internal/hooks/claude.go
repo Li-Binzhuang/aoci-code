@@ -13,6 +13,7 @@ package hooks
 import (
 	"encoding/json"
 	"errors"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"os"
 	"path/filepath"
 	"strings"
@@ -125,7 +126,7 @@ func InstallClaudeHook(root string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	scriptPath := filepath.Join(root, ".aoci", "hooks", "claude-pretool.sh")
+	scriptPath := filepath.Join(assetroot.Root(root), ".aoci", "hooks", "claude-pretool.sh")
 	if err := BackupThenWrite(scriptPath, []byte(script)); err != nil {
 		return "", err
 	}

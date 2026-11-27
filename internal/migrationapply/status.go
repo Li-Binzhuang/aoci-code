@@ -3,6 +3,7 @@ package migrationapply
 import (
 	"errors"
 	"fmt"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"os"
 	"path/filepath"
 
@@ -90,13 +91,13 @@ func inspectEnvelopeState(root, transactionID string, envelope *ApplyEnvelope, i
 	conflict := false
 	diskStates := make([]string, 0, len(expectedTargets))
 	for indexValue, target := range expectedTargets {
-		state, actual, err := cognitiontxn.Classify(filepath.Join(root, filepath.FromSlash(target.path)), target.pre, target.post, target.absent)
+		state, actual, err := cognitiontxn.Classify(filepath.Join(assetroot.SourceOrAsset(root, target.path)), target.pre, target.post, target.absent)
 		if err != nil {
 			return nil, err
 		}
 		stagingState := cognitiontxn.StateMissingStaging
 		if includeStaging {
-			stagingPath := filepath.Join(root, ".aoci", "transactions", "migration-"+transactionID, "staging", fmt.Sprintf("%02d.post", indexValue+1))
+			stagingPath := filepath.Join(assetroot.Root(root), ".aoci", "transactions", "migration-"+transactionID, "staging", fmt.Sprintf("%02d.post", indexValue+1))
 			stagingState, _, err = cognitiontxn.Classify(stagingPath, "", target.post, true)
 			if err != nil {
 				return nil, err

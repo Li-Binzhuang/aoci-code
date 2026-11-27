@@ -49,6 +49,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"github.com/aoci-spec/aoci-code/internal/buildinfo"
 	"github.com/aoci-spec/aoci-code/internal/cognitionbudget"
 	"github.com/aoci-spec/aoci-code/internal/dbevidence"
@@ -334,7 +335,7 @@ func DefaultConfig() *Config {
 
 func dirPath(repoRoot string) string {
 	return filepath.Join(
-		repoRoot,
+		assetroot.Root(repoRoot),
 		DirName,
 	)
 }
@@ -654,7 +655,7 @@ func applyTeamJSONFile(repoRoot string, cfg *Config, materializeLegacyLocale boo
 			// is the project Locale when the team file is gone; only a markerless
 			// historical index resolves to zh-CN (index.DetectLocale keeps both
 			// rules). Reading Entry prose to guess a language is never done.
-			legacyIndex := filepath.Join(repoRoot, filepath.FromSlash(cfg.IndexPath))
+			legacyIndex := filepath.Join(assetroot.Root(repoRoot), filepath.FromSlash(cfg.IndexPath))
 			if indexData, indexErr := os.ReadFile(legacyIndex); indexErr == nil {
 				locale, _, detectErr := index.DetectLocale(string(indexData))
 				if detectErr != nil {

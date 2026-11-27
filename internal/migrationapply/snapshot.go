@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"os"
 	"path/filepath"
 	"sort"
@@ -43,7 +44,7 @@ func CaptureSnapshot(repositoryRoot, locale string, targetKinds []string, captur
 		return nil, fmt.Errorf("migration_pending_recovery")
 	}
 
-	legacyPath := filepath.Join(root, "aoci.txt")
+	legacyPath := filepath.Join(assetroot.Root(root), "aoci.txt")
 	legacyInfo, err := os.Lstat(legacyPath)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("migration_legacy_required")
@@ -74,7 +75,7 @@ func CaptureSnapshot(repositoryRoot, locale string, targetKinds []string, captur
 		}
 	}
 
-	baselinePath := filepath.Join(root, ".aoci", "baseline.json")
+	baselinePath := filepath.Join(assetroot.Root(root), ".aoci", "baseline.json")
 	baselineInfo, err := os.Lstat(baselinePath)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("migration_baseline_required")
@@ -186,7 +187,7 @@ func snapshotFindings(root string, legacyRaw []byte, baselineValue *baseline.Bas
 			if strings.HasSuffix(entry.RelPath, "/") {
 				continue
 			}
-			path := filepath.Join(root, filepath.FromSlash(entry.RelPath))
+			path := filepath.Join(assetroot.SourceOrAsset(root, entry.RelPath))
 			info, err := os.Lstat(path)
 			if errors.Is(err, os.ErrNotExist) {
 				findings = append(findings, SnapshotFinding{Code: "legacy_orphan", Line: entry.LineNo})

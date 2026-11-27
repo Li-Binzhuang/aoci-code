@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"github.com/aoci-spec/aoci-code/internal/cognition"
 	"github.com/aoci-spec/aoci-code/internal/machinecontract"
 )
@@ -124,7 +125,7 @@ func Build(repositoryRoot, version, commit string) (*Manifest, error) {
 }
 
 func detectLayout(root string) (string, error) {
-	data, err := os.ReadFile(filepath.Join(root, "aoci.txt"))
+	data, err := os.ReadFile(filepath.Join(assetroot.Root(root), "aoci.txt"))
 	if errors.Is(err, os.ErrNotExist) {
 		return "uninitialized", nil
 	}

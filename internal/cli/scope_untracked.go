@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"sort"
 
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"github.com/aoci-spec/aoci-code/internal/baseline"
 	"github.com/aoci-spec/aoci-code/internal/cognition"
 	"github.com/aoci-spec/aoci-code/internal/config"
@@ -53,7 +54,7 @@ func scopeGitUntrackedPaths(root string, evaluation *managedscope.Evaluation) []
 			if _, formal := cognition.FormalAssetOwner(item.Path); formal {
 				continue
 			}
-			path := filepath.Join(root, filepath.FromSlash(item.Path))
+			path := filepath.Join(assetroot.SourceOrAsset(root, item.Path))
 			info, err := os.Lstat(path)
 			if err != nil || !info.Mode().IsRegular() {
 				continue

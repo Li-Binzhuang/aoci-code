@@ -40,6 +40,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"github.com/aoci-spec/aoci-code/internal/cognitiontxn"
 	"os"
 	"path/filepath"
@@ -228,7 +229,7 @@ func volumeCodeRef(root, rel string) (string, bool) {
 
 func removeRecoveryPath(root, rel string) string {
 	digest := sha256.Sum256([]byte(rel))
-	return filepath.Join(root, ".aoci", "transactions", "remove-"+hex.EncodeToString(digest[:])+".json")
+	return filepath.Join(assetroot.Root(root), ".aoci", "transactions", "remove-"+hex.EncodeToString(digest[:])+".json")
 }
 
 func saveRemoveRecovery(root string, recovery removeRecovery) error {

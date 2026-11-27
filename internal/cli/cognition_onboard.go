@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"github.com/aoci-spec/aoci-code/internal/bootstrapapply"
 	"github.com/aoci-spec/aoci-code/internal/cognitionplan"
 	"github.com/aoci-spec/aoci-code/internal/jsonstrict"
@@ -377,7 +378,7 @@ func onboardingExitError(err error) error {
 // read from the working directory, which is often not the repository root,
 // so the command carries the absolute path (audit G5-09).
 func onboardingApproveCommand(root, envelopeArtifact, actor string, envelope any) (string, int, string) {
-	envelopePath := filepath.Join(root, filepath.FromSlash(envelopeArtifact))
+	envelopePath := filepath.Join(assetroot.SourceOrAsset(root, envelopeArtifact))
 	switch value := envelope.(type) {
 	case *bootstrapapply.ApplyEnvelope:
 		return value.EnvelopeDigest, len(value.WriteOrder),

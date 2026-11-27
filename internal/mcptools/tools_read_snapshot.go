@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"github.com/aoci-spec/aoci-code/internal/cognition"
 )
 
@@ -31,7 +32,7 @@ func confirmCognitionSnapshot(root string, set *cognition.Set) *Fail {
 	}
 	sort.Strings(paths)
 	for _, rel := range paths {
-		path := filepath.Join(root, filepath.FromSlash(rel))
+		path := filepath.Join(assetroot.SourceOrAsset(root, rel))
 		if set.LayoutMode == cognition.LayoutVolumesV1 {
 			info, err := os.Lstat(path)
 			if err != nil || !info.Mode().IsRegular() {

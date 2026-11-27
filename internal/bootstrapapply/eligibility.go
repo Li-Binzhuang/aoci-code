@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"github.com/aoci-spec/aoci-code/internal/baseline"
 	"github.com/aoci-spec/aoci-code/internal/cognitionplan"
 	"github.com/aoci-spec/aoci-code/internal/cognitiontxn"
@@ -158,7 +159,7 @@ func autoRootPreimageAvailable(root string, envelope *ApplyEnvelope) bool {
 	if target == nil {
 		return false
 	}
-	path := filepath.Join(root, "aoci.txt")
+	path := filepath.Join(assetroot.Root(root), "aoci.txt")
 	switch target.ExpectedPreimage {
 	case PreimageAbsent:
 		_, err := os.Lstat(path)

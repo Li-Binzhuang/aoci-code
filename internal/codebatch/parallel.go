@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"io"
 	"os"
 	"path/filepath"
@@ -97,7 +98,7 @@ func BytesSHA256(data []byte) string {
 }
 
 func parallelDirectory(root string) string {
-	return filepath.Join(root, ".aoci", "drafts", "code-cognition")
+	return filepath.Join(assetroot.Root(root), ".aoci", "drafts", "code-cognition")
 }
 
 func parallelPlanPath(root, logical string) string {

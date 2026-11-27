@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"github.com/aoci-spec/aoci-code/internal/baseline"
 	"github.com/aoci-spec/aoci-code/internal/cognition"
 	afs "github.com/aoci-spec/aoci-code/internal/fs"
@@ -70,7 +71,7 @@ func initializeVolumeFirst(root, indexPath string, assets initialVolumeAssets) (
 	}
 	postimages := make(map[string]baseline.Fingerprint, len(targets))
 	for _, target := range targets {
-		path := filepath.Join(root, filepath.FromSlash(target.rel))
+		path := filepath.Join(assetroot.SourceOrAsset(root, target.rel))
 		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 			if err := afs.AtomicCreateCASMode(path, target.data, 0o644); err != nil {
 				return nil, fmt.Errorf("init_volume_create_failed[%s]: %w", target.rel, err)
@@ -89,7 +90,7 @@ func initializeVolumeFirst(root, indexPath string, assets initialVolumeAssets) (
 }
 
 func validateInitialVolumeTarget(root, rel string, expected []byte) error {
-	path := filepath.Join(root, filepath.FromSlash(rel))
+	path := filepath.Join(assetroot.SourceOrAsset(root, rel))
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -111,7 +112,7 @@ func validateInitialVolumeTarget(root, rel string, expected []byte) error {
 }
 
 func activeVolumeLayout(root, indexPath string) (bool, error) {
-	path := filepath.Join(root, filepath.FromSlash(indexPath))
+	path := filepath.Join(assetroot.Root(root), filepath.FromSlash(indexPath))
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	} else if err != nil {

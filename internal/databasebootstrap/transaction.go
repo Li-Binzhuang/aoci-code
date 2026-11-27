@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"io"
 	"os"
 	"path/filepath"
@@ -246,7 +247,7 @@ func publishCreate(root string, intent *RecoveryIntent, path, postSHA string) er
 	if err != nil || cognitiontxn.SHA256(data) != postSHA {
 		return fmt.Errorf("database_bootstrap_staging_invalid: %s", path)
 	}
-	if err := afs.AtomicCreateCASMode(filepath.Join(root, filepath.FromSlash(path)), data, 0o644); err != nil {
+	if err := afs.AtomicCreateCASMode(filepath.Join(assetroot.SourceOrAsset(root, path)), data, 0o644); err != nil {
 		return fmt.Errorf("database_bootstrap_atomic_create_failed[%s]: %w", path, err)
 	}
 	return transactionFault("after_publish_" + filepath.Base(path))
@@ -260,7 +261,7 @@ func publishReplace(root string, intent *RecoveryIntent, path, preSHA, postSHA s
 	if err != nil || cognitiontxn.SHA256(data) != postSHA {
 		return fmt.Errorf("database_bootstrap_staging_invalid: %s", path)
 	}
-	if err := afs.AtomicWriteCAS(filepath.Join(root, filepath.FromSlash(path)), data, preSHA); err != nil {
+	if err := afs.AtomicWriteCAS(filepath.Join(assetroot.SourceOrAsset(root, path)), data, preSHA); err != nil {
 		return fmt.Errorf("database_bootstrap_atomic_replace_failed[%s]: %w", path, err)
 	}
 	return transactionFault("after_publish_" + filepath.Base(path))
@@ -271,7 +272,7 @@ func validateGuards(root string, preview *Preview) error {
 		{"aoci.meta.txt", preview.MetaSHA256}, {"aoci.code.txt", preview.CodeVolumeSHA256},
 		{".aoci/database-baseline.json", preview.EvidenceBaselineSHA256},
 	} {
-		data, err := readRegular(filepath.Join(root, filepath.FromSlash(guard.path)))
+		data, err := readRegular(filepath.Join(assetroot.SourceOrAsset(root, guard.path)))
 		if err != nil || cognitiontxn.SHA256(data) != guard.sha {
 			return fmt.Errorf("database_bootstrap_guard_changed: %s", guard.path)
 		}
@@ -304,7 +305,7 @@ func verifyPostimage(root string, preview *Preview) (*cognition.Set, error) {
 		len(set.Volumes[cognition.ScopeDatabase].Objects) != 0 || set.Volumes[cognition.ScopeCode].SHA256 != preview.CodeVolumeSHA256 {
 		return nil, fmt.Errorf("database_bootstrap_internal_verify_failed")
 	}
-	baselineRaw, err := readRegular(filepath.Join(root, filepath.FromSlash(preview.BaselinePath)))
+	baselineRaw, err := readRegular(filepath.Join(assetroot.SourceOrAsset(root, preview.BaselinePath)))
 	if err != nil || cognitiontxn.SHA256(baselineRaw) != preview.BaselinePostimageSHA256 {
 		return nil, fmt.Errorf("database_bootstrap_baseline_verify_failed")
 	}
@@ -475,15 +476,15 @@ func decodeStrict(data []byte, target any) error {
 }
 
 func transactionDir(root, transactionID string) string {
-	return filepath.Join(root, ".aoci", "transactions", Operation+"-"+transactionID)
+	return filepath.Join(assetroot.Root(root), ".aoci", "transactions", Operation+"-"+transactionID)
 }
 
 func intentPath(root, transactionID string) string {
-	return filepath.Join(root, ".aoci", "transactions", Operation+"-"+transactionID+".json")
+	return filepath.Join(assetroot.Root(root), ".aoci", "transactions", Operation+"-"+transactionID+".json")
 }
 
 func archivePath(root, transactionID string) string {
-	return filepath.Join(root, ".aoci", "transactions", "history", Operation+"-"+transactionID+".json")
+	return filepath.Join(assetroot.Root(root), ".aoci", "transactions", "history", Operation+"-"+transactionID+".json")
 }
 
 func resultPath(root, transactionID string) string {

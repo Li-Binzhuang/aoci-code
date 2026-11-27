@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"io"
 	"os"
 	"path/filepath"
@@ -21,11 +22,11 @@ import (
 const databaseBaselineName = "database-baseline.json"
 
 func RuntimeEvidenceRoot(repoRoot string) string {
-	return filepath.Join(repoRoot, ".aoci", "database", "evidence")
+	return filepath.Join(assetroot.Root(repoRoot), ".aoci", "database", "evidence")
 }
 
 func BaselinePath(repoRoot string) string {
-	return filepath.Join(repoRoot, ".aoci", databaseBaselineName)
+	return filepath.Join(assetroot.Root(repoRoot), ".aoci", databaseBaselineName)
 }
 
 func WriteSnapshot(repoRoot string, manifest SourceManifest, snapshot Snapshot, tableFiles map[string][]byte) (returnErr error) {

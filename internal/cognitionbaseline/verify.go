@@ -2,6 +2,7 @@ package cognitionbaseline
 
 import (
 	"fmt"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"path/filepath"
 
 	"github.com/aoci-spec/aoci-code/internal/baseline"
@@ -21,12 +22,12 @@ func VerifyVolumeState(root, compositeIdentity, baselineSHA string, targets []Fo
 		return nil, fmt.Errorf("projected composite identity mismatch")
 	}
 	for _, target := range targets {
-		actual, hashErr := baseline.HashFile(filepath.Join(root, filepath.FromSlash(target.Path)))
+		actual, hashErr := baseline.HashFile(filepath.Join(assetroot.SourceOrAsset(root, target.Path)))
 		if hashErr != nil || actual.SHA256 != target.SHA256 {
 			return nil, fmt.Errorf("formal target mismatch: %s", target.Path)
 		}
 	}
-	actualBaseline, hashErr := baseline.HashFile(filepath.Join(root, ".aoci", "baseline.json"))
+	actualBaseline, hashErr := baseline.HashFile(filepath.Join(assetroot.Root(root), ".aoci", "baseline.json"))
 	if hashErr != nil || actualBaseline.SHA256 != baselineSHA {
 		return nil, fmt.Errorf("baseline mismatch")
 	}
@@ -35,7 +36,7 @@ func VerifyVolumeState(root, compositeIdentity, baselineSHA string, targets []Fo
 		return nil, fmt.Errorf("baseline is unavailable: %v", err)
 	}
 	for path, expected := range baselineValue.Files {
-		actual, hashErr := baseline.HashFile(filepath.Join(root, filepath.FromSlash(path)))
+		actual, hashErr := baseline.HashFile(filepath.Join(assetroot.SourceOrAsset(root, path)))
 		if hashErr != nil || actual.SHA256 != expected.SHA256 {
 			return nil, fmt.Errorf("baseline fingerprint mismatch: %s", path)
 		}

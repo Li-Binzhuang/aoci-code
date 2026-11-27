@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"io"
 	"os"
 	"path/filepath"
@@ -80,7 +81,7 @@ func governanceBytesSHA256(data []byte) string {
 }
 
 func governanceReceiptDirectory(root string) string {
-	return filepath.Join(root, ".aoci", "governance")
+	return filepath.Join(assetroot.Root(root), ".aoci", "governance")
 }
 
 func governanceReceiptPath(root, receiptID string) string {
@@ -254,7 +255,7 @@ func loadAllEntriesGovernanceReceipts(root string) ([]entriesGovernanceReceipt, 
 }
 
 func archivedAtomicBatchRecoveryPath(root, batchKey string) string {
-	return filepath.Join(root, ".aoci", "transactions", "history", "entries-"+batchKey+".json")
+	return filepath.Join(assetroot.Root(root), ".aoci", "transactions", "history", "entries-"+batchKey+".json")
 }
 
 func loadEntriesRecoveryIncludingArchive(root, batchKey string) (*atomicBatchRecovery, error) {

@@ -15,6 +15,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"github.com/aoci-spec/aoci-code/internal/codebatch"
 	"github.com/aoci-spec/aoci-code/internal/cognition"
 	"github.com/aoci-spec/aoci-code/internal/cognitiontxn"
@@ -71,7 +72,7 @@ func lockPlanOnLoadedVolume(root string, loaded *cognitionRepoCtx, assessment *c
 		if asset == nil || asset.State != cognition.AssetPresent {
 			continue
 		}
-		current, readErr := os.ReadFile(filepath.Join(root, filepath.FromSlash(asset.Descriptor.Path)))
+		current, readErr := os.ReadFile(filepath.Join(assetroot.Root(root), filepath.FromSlash(asset.Descriptor.Path)))
 		if readErr != nil || codebatch.BytesSHA256(current) != asset.SHA256 {
 			currentState = false
 			break

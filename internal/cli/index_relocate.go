@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"io"
 	"path/filepath"
 	"regexp"
@@ -418,7 +419,7 @@ func advanceIndexRelocate(root string, cfg *config.Config, intent *indexRelocate
 		if err != nil {
 			return err
 		}
-		target := filepath.Join(root, filepath.FromSlash(image.Path))
+		target := filepath.Join(assetroot.SourceOrAsset(root, image.Path))
 		if err := afs.AtomicWriteCAS(target, postimage, image.PreimageSHA256); err != nil {
 			return fmt.Errorf("index_relocate_publish_failed[%s]: %w", image.Path, err)
 		}
@@ -471,7 +472,7 @@ func indexRelocateImageState(root string, image indexRelocateImage, resuming boo
 			return "", err
 		}
 	}
-	state, _, err := cognitiontxn.Classify(filepath.Join(root, filepath.FromSlash(image.Path)),
+	state, _, err := cognitiontxn.Classify(filepath.Join(assetroot.SourceOrAsset(root, image.Path)),
 		image.PreimageSHA256, image.PostimageSHA256, false)
 	if err != nil {
 		return "", fmt.Errorf("index_relocate_target_unreadable[%s]: %w", image.Path, err)
@@ -556,7 +557,7 @@ func indexRelocateGuards(cfg *config.Config, set *cognition.Set, images []indexR
 
 func validateIndexRelocateGuards(root string, guards []indexRelocateGuard) error {
 	for _, guard := range guards {
-		state, _, err := cognitiontxn.Classify(filepath.Join(root, filepath.FromSlash(guard.Path)), "", guard.SHA256, true)
+		state, _, err := cognitiontxn.Classify(filepath.Join(assetroot.SourceOrAsset(root, guard.Path)), "", guard.SHA256, true)
 		if err != nil || state != cognitiontxn.StatePostimage {
 			return fmt.Errorf("index_relocate_guard_drift: %s", guard.Path)
 		}
@@ -670,9 +671,9 @@ func loadIndexRelocateIntent(path string) (*indexRelocateIntent, error) {
 }
 
 func indexRelocateIntentPath(root, transactionID string) string {
-	return filepath.Join(root, ".aoci", "transactions", indexRelocateOperation+"-"+transactionID+".json")
+	return filepath.Join(assetroot.Root(root), ".aoci", "transactions", indexRelocateOperation+"-"+transactionID+".json")
 }
 
 func indexRelocateArchivePath(root, transactionID string) string {
-	return filepath.Join(root, ".aoci", "transactions", "history", indexRelocateOperation+"-"+transactionID+".json")
+	return filepath.Join(assetroot.Root(root), ".aoci", "transactions", "history", indexRelocateOperation+"-"+transactionID+".json")
 }

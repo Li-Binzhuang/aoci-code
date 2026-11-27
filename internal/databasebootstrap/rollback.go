@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"github.com/aoci-spec/aoci-code/internal/cognitiontxn"
 	afs "github.com/aoci-spec/aoci-code/internal/fs"
 	"github.com/aoci-spec/aoci-code/internal/machinecontract"
@@ -66,7 +67,7 @@ func Rollback(root, transactionID string) (*Result, error) {
 		{preview.RootPath, preview.RootPreimageSHA256, preview.RootPostimageSHA256, false},
 		{preview.BaselinePath, preview.BaselinePreimageSHA256, preview.BaselinePostimageSHA256, false},
 	} {
-		state, _, err := cognitiontxn.Classify(filepath.Join(absRoot, filepath.FromSlash(target.path)), target.pre, target.post, target.absent)
+		state, _, err := cognitiontxn.Classify(filepath.Join(assetroot.SourceOrAsset(absRoot, target.path)), target.pre, target.post, target.absent)
 		if err != nil || (state != cognitiontxn.StatePreimage && state != cognitiontxn.StatePostimage) {
 			return nil, fmt.Errorf("database_bootstrap_recovery_conflict: %s", target.path)
 		}
@@ -91,12 +92,12 @@ func Rollback(root, transactionID string) (*Result, error) {
 		}
 	}
 	if stateFor(preview.BaselinePath) == cognitiontxn.StatePostimage {
-		if err := afs.AtomicWriteCAS(filepath.Join(absRoot, filepath.FromSlash(preview.BaselinePath)), []byte(preview.BaselinePreimage), preview.BaselinePostimageSHA256); err != nil {
+		if err := afs.AtomicWriteCAS(filepath.Join(assetroot.SourceOrAsset(absRoot, preview.BaselinePath)), []byte(preview.BaselinePreimage), preview.BaselinePostimageSHA256); err != nil {
 			return nil, fmt.Errorf("database_bootstrap_rollback_baseline_failed: %w", err)
 		}
 	}
 	if rootRestore != nil {
-		if err := afs.AtomicWriteCAS(filepath.Join(absRoot, filepath.FromSlash(preview.RootPath)), rootRestore, preview.RootPostimageSHA256); err != nil {
+		if err := afs.AtomicWriteCAS(filepath.Join(assetroot.SourceOrAsset(absRoot, preview.RootPath)), rootRestore, preview.RootPostimageSHA256); err != nil {
 			return nil, fmt.Errorf("database_bootstrap_rollback_root_failed: %w", err)
 		}
 	}
@@ -106,7 +107,7 @@ func Rollback(root, transactionID string) (*Result, error) {
 			return nil, err
 		}
 		target := filepath.Join(recoveredDir, filepath.Base(preview.DatabasePath))
-		if err := afs.AtomicMoveCAS(filepath.Join(absRoot, filepath.FromSlash(preview.DatabasePath)), target, preview.DatabasePostimageSHA256); err != nil {
+		if err := afs.AtomicMoveCAS(filepath.Join(assetroot.SourceOrAsset(absRoot, preview.DatabasePath)), target, preview.DatabasePostimageSHA256); err != nil {
 			return nil, fmt.Errorf("database_bootstrap_rollback_database_failed: %w", err)
 		}
 	}

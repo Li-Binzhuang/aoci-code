@@ -3,6 +3,7 @@ package bootstrapapply
 import (
 	"errors"
 	"fmt"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	afs "github.com/aoci-spec/aoci-code/internal/fs"
 	"os"
 	"path/filepath"
@@ -87,13 +88,13 @@ func inspectEnvelopeState(root, transactionID string, envelope *ApplyEnvelope, i
 	postCount := 0
 	conflict := false
 	for index, target := range expectedTargets {
-		diskState, actualSHA, err := classifyFormalPath(filepath.Join(root, filepath.FromSlash(target.path)), target.sha, target.preSHA)
+		diskState, actualSHA, err := classifyFormalPath(filepath.Join(assetroot.SourceOrAsset(root, target.path)), target.sha, target.preSHA)
 		if err != nil {
 			return nil, err
 		}
 		stagingState := StateMissingStaging
 		if includeStaging {
-			stagingPath := filepath.Join(root, ".aoci", "transactions", "bootstrap-"+transactionID, "staging", fmt.Sprintf("%02d.post", index))
+			stagingPath := filepath.Join(assetroot.Root(root), ".aoci", "transactions", "bootstrap-"+transactionID, "staging", fmt.Sprintf("%02d.post", index))
 			stagingState, _, err = classifyPath(stagingPath, target.sha)
 			if err != nil {
 				return nil, err

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"os"
 	"path/filepath"
 	"sort"
@@ -158,7 +159,7 @@ func planVolumeRemoveEntry(root, objectRef string, _ bool) (*removePlan, *Fail) 
 		return nil, &Fail{Code: errCandidateInvalid, Msg: writeMessage("entry.volume.projected_invalid", findings[0].Code)}
 	}
 
-	baselineRaw, readErr := os.ReadFile(filepath.Join(root, ".aoci", "baseline.json"))
+	baselineRaw, readErr := os.ReadFile(filepath.Join(assetroot.Root(root), ".aoci", "baseline.json"))
 	if readErr != nil || loaded.bl == nil {
 		return nil, &Fail{Code: errWriteConflict, Msg: "remove_volume_baseline_required"}
 	}
@@ -493,7 +494,7 @@ func commitVolumeRemove(root, source string, plan *removePlan) *Fail {
 		PreservedOwner:      plan.out.PreservedOwner,
 		LedgerTransactionID: transactionID,
 	}
-	baselinePath := filepath.Join(root, ".aoci", "baseline.json")
+	baselinePath := filepath.Join(assetroot.Root(root), ".aoci", "baseline.json")
 	if !plan.resumingReceipt {
 		// Fresh removal with no existing receipt naming these targets: only
 		// delete-only settlement is permitted, BEFORE saving any new receipt.

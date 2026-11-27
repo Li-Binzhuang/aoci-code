@@ -10,6 +10,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"github.com/aoci-spec/aoci-code/internal/cognition"
 	"github.com/aoci-spec/aoci-code/internal/cognitiontxn"
 	afs "github.com/aoci-spec/aoci-code/internal/fs"
@@ -408,7 +409,7 @@ func saveObserveReviewPreview(root string, preview *scopechange.Preview) (string
 	if err := cognitiontxn.EnsureSafeDirectory(root, ".aoci/scope-change"); err != nil {
 		return "", "", err
 	}
-	directory, err := os.MkdirTemp(filepath.Join(root, ".aoci", "scope-change"), "observe-")
+	directory, err := os.MkdirTemp(filepath.Join(assetroot.Root(root), ".aoci", "scope-change"), "observe-")
 	if err != nil {
 		return "", "", err
 	}

@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"github.com/aoci-spec/aoci-code/internal/baseline"
 	"github.com/aoci-spec/aoci-code/internal/businesssource"
 	"github.com/aoci-spec/aoci-code/internal/cognition"
@@ -1525,7 +1526,7 @@ func baselineMatches(
 	if !ok {
 		return false, false
 	}
-	current, err := baseline.HashFile(filepath.Join(root, filepath.FromSlash(rel)))
+	current, err := baseline.HashFile(filepath.Join(assetroot.Root(root), filepath.FromSlash(rel)))
 	if err != nil {
 		return false, false
 	}

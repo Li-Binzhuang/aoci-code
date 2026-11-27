@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"os"
 	"path/filepath"
 	"sort"
@@ -58,7 +59,7 @@ func Build(repositoryRoot, preparedAt string, candidates CandidateSet) (*Preview
 	if err != nil || !exists {
 		return nil, fmt.Errorf("managed_scope_baseline_preimage_unavailable")
 	}
-	baselinePath := filepath.Join(root, ".aoci", "baseline.json")
+	baselinePath := filepath.Join(assetroot.Root(root), ".aoci", "baseline.json")
 	baselineBytes, err := os.ReadFile(baselinePath)
 	if err != nil {
 		return nil, fmt.Errorf("managed_scope_baseline_preimage_unavailable")
@@ -131,7 +132,7 @@ func Build(repositoryRoot, preparedAt string, candidates CandidateSet) (*Preview
 		desiredSnapshot[path] = fingerprint
 		sourceGuard[path] = fingerprint
 	}
-	indexPath := filepath.Join(root, filepath.FromSlash(cfg.IndexPath))
+	indexPath := filepath.Join(assetroot.Root(root), filepath.FromSlash(cfg.IndexPath))
 	indexBytes, err := os.ReadFile(indexPath)
 	if err != nil {
 		return nil, fmt.Errorf("managed_scope_index_preimage_unavailable")
@@ -762,7 +763,7 @@ func FormalCognitionBaselineGuards(root, indexPath string, active *baseline.Base
 		if !exists {
 			continue
 		}
-		current, hashErr := baseline.HashFile(filepath.Join(root, filepath.FromSlash(asset.Descriptor.Path)))
+		current, hashErr := baseline.HashFile(filepath.Join(assetroot.SourceOrAsset(root, asset.Descriptor.Path)))
 		if hashErr != nil {
 			return nil, fmt.Errorf("managed_scope_formal_volume_baseline_drift: %s", asset.Descriptor.Path)
 		}
@@ -784,7 +785,7 @@ func FormalCognitionBaselineGuards(root, indexPath string, active *baseline.Base
 	if !rootManaged {
 		return result, nil
 	}
-	currentRoot, hashErr := baseline.HashFile(filepath.Join(root, filepath.FromSlash(indexPath)))
+	currentRoot, hashErr := baseline.HashFile(filepath.Join(assetroot.Root(root), filepath.FromSlash(indexPath)))
 	if hashErr != nil {
 		return nil, fmt.Errorf("managed_scope_formal_volume_baseline_drift: %s", indexPath)
 	}
@@ -880,7 +881,7 @@ func validateSourcesPresent(root string, active *baseline.Baseline, desired map[
 		if _, exists := desired[rel]; exists {
 			continue
 		}
-		if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel))); errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Lstat(filepath.Join(assetroot.SourceOrAsset(root, rel))); errors.Is(err, os.ErrNotExist) {
 			// A missing previously indexed source is a valid index-to-exclude
 			// transition. The mandatory Entry disposition and human-approved
 			// transaction below preserve its semantic and governance boundary.

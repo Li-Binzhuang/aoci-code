@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"github.com/aoci-spec/aoci-code/internal/cognition"
 	"github.com/aoci-spec/aoci-code/internal/config"
 	"github.com/aoci-spec/aoci-code/internal/hooks"
@@ -32,7 +33,7 @@ func prepareLocaleChange(root string, cfg *config.Config, target string) error {
 			cfg.LocaleMigration.ToLocale,
 		))
 	}
-	indexPath := filepath.Join(root, filepath.FromSlash(cfg.IndexPath))
+	indexPath := filepath.Join(assetroot.Root(root), filepath.FromSlash(cfg.IndexPath))
 	data, err := os.ReadFile(indexPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {

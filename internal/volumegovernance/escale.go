@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"sort"
 
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"github.com/aoci-spec/aoci-code/internal/cognition"
 	afs "github.com/aoci-spec/aoci-code/internal/fs"
 	"github.com/aoci-spec/aoci-code/internal/index"
@@ -50,7 +51,7 @@ func AssessEScale(root string, set *cognition.Set) EScaleFacts {
 		if object.Entry == nil || object.Entry.RelPath == "" || !index.ShouldCheckEScalePath(object.Entry.RelPath) {
 			continue
 		}
-		lines, err := afs.CountFileLines(filepath.Join(root, filepath.FromSlash(object.Entry.RelPath)))
+		lines, err := afs.CountFileLines(filepath.Join(assetroot.SourceOrAsset(root, object.Entry.RelPath)))
 		if err != nil {
 			continue
 		}

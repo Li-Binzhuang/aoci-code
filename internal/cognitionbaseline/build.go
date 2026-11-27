@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"github.com/aoci-spec/aoci-code/internal/baseline"
 	"github.com/aoci-spec/aoci-code/internal/cognition"
 	"github.com/aoci-spec/aoci-code/internal/cognitionplan"
@@ -23,7 +24,7 @@ func BuildVolumePostimage(root string, plan *cognitionplan.Plan, projected *cogn
 			if !object.Eligible {
 				continue
 			}
-			path := filepath.Join(root, filepath.FromSlash(object.Path))
+			path := filepath.Join(assetroot.SourceOrAsset(root, object.Path))
 			info, err := os.Lstat(path)
 			if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 				return nil, nil, fmt.Errorf("cognition_source_guard_invalid: %s", object.Path)

@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"github.com/aoci-spec/aoci-code/internal/cognitiontxn"
 	"github.com/aoci-spec/aoci-code/internal/config"
 	afs "github.com/aoci-spec/aoci-code/internal/fs"
@@ -457,7 +458,7 @@ func curationFilePaths(root, raw string) ([]string, error) {
 		if err != nil || strings.HasSuffix(strings.ReplaceAll(part, `\`, "/"), "/") {
 			return nil, errors.New(cliMessage("config.bad_curation_path", part))
 		}
-		if info, statErr := os.Lstat(filepath.Join(root, filepath.FromSlash(clean))); statErr == nil && info.IsDir() {
+		if info, statErr := os.Lstat(filepath.Join(assetroot.SourceOrAsset(root, clean))); statErr == nil && info.IsDir() {
 			return nil, errors.New(cliMessage("config.bad_curation_path", part))
 		}
 		out = append(out, clean)

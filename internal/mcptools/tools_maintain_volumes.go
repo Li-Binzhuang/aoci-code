@@ -15,6 +15,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"github.com/aoci-spec/aoci-code/internal/baseline"
 	"github.com/aoci-spec/aoci-code/internal/codebatch"
 	"github.com/aoci-spec/aoci-code/internal/cognition"
@@ -811,7 +812,7 @@ func codeCandidatesForWork(root string, set *cognition.Set, work volumegovernanc
 	lines := map[string]int{}
 	cache := baseline.OpenFingerprintCache(root)
 	for _, path := range work.Targets {
-		absolute := filepath.Join(root, filepath.FromSlash(path))
+		absolute := filepath.Join(assetroot.SourceOrAsset(root, path))
 		fingerprint, known := snapshot[path]
 		if !known || fingerprint.SHA256 == "" {
 			hashed, hashErr := baseline.HashFile(absolute)
@@ -998,7 +999,7 @@ func fillVolumeCandidateScale(root string, thresholds *index.EScaleThresholds, c
 	if candidate.Domain != cognition.ScopeCode || candidate.SourceSHA256 == "" || !index.ShouldCheckEScalePath(candidate.Path) {
 		return
 	}
-	source, err := os.Open(filepath.Join(root, filepath.FromSlash(candidate.Path)))
+	source, err := os.Open(filepath.Join(assetroot.SourceOrAsset(root, candidate.Path)))
 	if err != nil {
 		return
 	}

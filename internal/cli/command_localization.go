@@ -81,6 +81,11 @@ func groupCommands(parent *cobra.Command, groups []commandGroup) {
 }
 
 var commandShortMessages = map[string]string{
+	"aoci index root":                            "cli.short.index_root",
+	"aoci index root show":                       "cli.short.index_root_show",
+	"aoci index root set":                        "cli.short.index_root_set",
+	"aoci index root unset":                      "cli.short.index_root_unset",
+	"aoci index root list":                       "cli.short.index_root_list",
 	"aoci help":                                  "cli.short.help",
 	"aoci completion":                            "cli.short.completion",
 	"aoci completion bash":                       "cli.short.completion_bash",

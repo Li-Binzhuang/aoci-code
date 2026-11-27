@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"github.com/aoci-spec/aoci-code/internal/baseline"
 	"github.com/aoci-spec/aoci-code/internal/cognition"
 	"github.com/aoci-spec/aoci-code/internal/config"
@@ -190,7 +191,7 @@ func externalGuardMismatch(root string, envelope *cognitionChangeEnvelope) (stri
 		if guard.Path == "" {
 			return guardID, fmt.Errorf("guard path is empty")
 		}
-		target := filepath.Join(root, filepath.FromSlash(guard.Path))
+		target := filepath.Join(assetroot.SourceOrAsset(root, guard.Path))
 		info, err := os.Lstat(target)
 		if err != nil || !info.Mode().IsRegular() {
 			return guardID, err

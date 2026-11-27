@@ -3,6 +3,7 @@ package cli
 import (
 	"bufio"
 	"fmt"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"io"
 	"os"
 	"path/filepath"
@@ -61,7 +62,7 @@ func scopeChangeDialogRequest(root, previewFile string) *hostDialogRequest {
 	if err != nil {
 		return nil
 	}
-	relative, err := filepath.Rel(filepath.Join(root, ".aoci"), absolute)
+	relative, err := filepath.Rel(filepath.Join(assetroot.Root(root), ".aoci"), absolute)
 	if err != nil || relative == "." || strings.HasPrefix(relative, "..") || filepath.IsAbs(relative) {
 		return nil
 	}

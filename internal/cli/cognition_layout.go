@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"github.com/aoci-spec/aoci-code/internal/cognition"
 	"github.com/aoci-spec/aoci-code/internal/config"
 )
@@ -22,7 +23,7 @@ func requireLegacyWriteLayout(root string, cfg *config.Config, allowMissing bool
 // layout, so the document and the binary disagreed. index score reads both
 // layouts since 0.2.0-rc1 and judges the layout itself.
 func requireLegacyLayout(root string, cfg *config.Config, allowMissing bool) error {
-	raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(cfg.IndexPath)))
+	raw, err := os.ReadFile(filepath.Join(assetroot.Root(root), filepath.FromSlash(cfg.IndexPath)))
 	if err != nil {
 		if allowMissing && errors.Is(err, os.ErrNotExist) {
 			return nil

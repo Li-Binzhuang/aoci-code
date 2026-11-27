@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"github.com/aoci-spec/aoci-code/internal/baseline"
 	"github.com/aoci-spec/aoci-code/internal/config"
 	afs "github.com/aoci-spec/aoci-code/internal/fs"
@@ -42,7 +43,7 @@ func fingerprintInitPath(root, relativePath string) (baseline.Fingerprint, bool)
 	if hooks.FirstSymlinkUnder(root, relativePath) != "" {
 		return baseline.Fingerprint{}, false
 	}
-	fingerprint, err := baseline.HashFile(filepath.Join(root, filepath.FromSlash(relativePath)))
+	fingerprint, err := baseline.HashFile(filepath.Join(assetroot.SourceOrAsset(root, relativePath)))
 	return fingerprint, err == nil
 }
 
@@ -149,6 +150,7 @@ func init() {
 	var here bool
 	var locale string
 	var scopeProfile string
+	var indexRoot string
 
 	command := &cobra.Command{
 		Use:   "init",
@@ -198,6 +200,24 @@ func init() {
 					return err
 				}
 			}
+			// A machine-level index root keeps every formal asset outside the source
+			// repository: the checkout stays exactly as Git left it, and the index
+			// is versioned in whichever repository the mapping names.
+			if strings.TrimSpace(indexRoot) != "" {
+				absIndexRoot, absErr := filepath.Abs(indexRoot)
+				if absErr != nil {
+					return errors.New(cliMessage("init.config_stat_error", absErr))
+				}
+				if mkdirErr := os.MkdirAll(absIndexRoot, 0o755); mkdirErr != nil {
+					return errors.New(cliMessage("init.mkdir_error", absIndexRoot, mkdirErr))
+				}
+				if setErr := assetroot.Set(root, absIndexRoot); setErr != nil {
+					return &ExitError{Code: ExitConfig, Msg: setErr.Error()}
+				}
+			}
+			assetRoot := assetroot.Root(root)
+			externalIndex := assetroot.External(root)
+
 			// OpenCode has two incompatible configuration shapes in active use.
 			// Validate the project file before init creates any repository asset,
 			// so JSONC/V2/conflicts fail closed with a zero-write repository tree.
@@ -389,13 +409,13 @@ func init() {
 				".aoci/hooks",
 			} {
 				if err := os.MkdirAll(
-					filepath.Join(root, directory),
+					filepath.Join(assetRoot, directory),
 					0o755,
 				); err != nil {
 					return errors.New(cliMessage("init.mkdir_error", directory, err))
 				}
 			}
-			gitignoreMessage, gitignoreErr := ensureAOCIRuntimeGitignore(root)
+			gitignoreMessage, gitignoreErr := ensureAOCIRuntimeGitignore(assetRoot)
 			if gitignoreErr != nil {
 				return gitignoreErr
 			}
@@ -403,9 +423,13 @@ func init() {
 				outputLines,
 				gitignoreMessage,
 			)
-			gitattributesMessage, gitattributesErr := ensureGitattributes(root)
-			if gitattributesErr != nil {
-				return gitattributesErr
+			gitattributesMessage := ""
+			if !externalIndex {
+				var gitattributesErr error
+				gitattributesMessage, gitattributesErr = ensureGitattributes(root)
+				if gitattributesErr != nil {
+					return gitattributesErr
+				}
 			}
 			if gitattributesMessage != "" {
 				outputLines = append(
@@ -449,7 +473,7 @@ func init() {
 				outputLines = append(outputLines, cliMessage("init.existing_skip", cfg.IndexPath))
 			} else {
 				if volumeFirst {
-					postimages, initErr := initializeVolumeFirst(root, cfg.IndexPath, volumeAssets)
+					postimages, initErr := initializeVolumeFirst(assetRoot, cfg.IndexPath, volumeAssets)
 					if initErr != nil {
 						return initErr
 					}
@@ -462,7 +486,7 @@ func init() {
 						return writeErr
 					}
 					skeletonCreated = true
-					if fingerprint, ok := fingerprintInitPath(root, cfg.IndexPath); ok {
+					if fingerprint, ok := fingerprintInitPath(assetRoot, cfg.IndexPath); ok {
 						expectedPostimages[cfg.IndexPath] = fingerprint
 					}
 					outputLines = append(outputLines, cliMessage("init.skeleton_created", cfg.IndexPath))
@@ -478,12 +502,13 @@ func init() {
 
 			outputLines = append(outputLines, cliMessage("init.config_ready"))
 			beforeAgents, beforeAgentsExisted := fingerprintInitPath(root, "AGENTS.md")
-			agentsMessage, err :=
-				hooks.EnsureAgentsBlock(
-					root,
-				)
-			if err != nil {
-				return err
+			agentsMessage := ""
+			if !externalIndex {
+				var agentsErr error
+				agentsMessage, agentsErr = hooks.EnsureAgentsBlock(root)
+				if agentsErr != nil {
+					return agentsErr
+				}
 			}
 
 			outputLines = append(
@@ -710,6 +735,13 @@ func init() {
 		cliMessage("cli.flag.init_here"),
 	)
 
+	command.Flags().StringVar(
+		&indexRoot,
+		"index-root",
+		"",
+		cliMessage("cli.flag.init_index_root"),
+	)
+
 	registerCommand(
 		command,
 	)
@@ -816,7 +848,7 @@ func indexPathsOutsideChildRepositories(root string, paths []string) int {
 		if value, known := inChild[dir]; known {
 			return value
 		}
-		_, err := os.Lstat(filepath.Join(root, filepath.FromSlash(dir), ".git"))
+		_, err := os.Lstat(filepath.Join(assetroot.SourceOrAsset(root, dir), ".git"))
 		value := err == nil || held(path.Dir(dir))
 		inChild[dir] = value
 		return value
@@ -846,7 +878,7 @@ func excludeHostConfigWithoutGit(root string, cfg *config.Config, candidates []s
 	}
 	var added []string
 	for _, relativePath := range candidates {
-		if info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(relativePath))); err != nil || !info.Mode().IsRegular() {
+		if info, err := os.Lstat(filepath.Join(assetroot.SourceOrAsset(root, relativePath))); err != nil || !info.Mode().IsRegular() {
 			continue
 		}
 		digest := sha256.Sum256([]byte(relativePath))

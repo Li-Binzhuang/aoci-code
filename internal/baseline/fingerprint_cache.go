@@ -2,6 +2,7 @@ package baseline
 
 import (
 	"encoding/json"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"os"
 	"path/filepath"
 	"strings"
@@ -85,7 +86,7 @@ type FingerprintCache struct {
 // OpenFingerprintCache reads the repository's cache, or an empty one when the
 // file is absent, unreadable, or of another version. It never fails.
 func OpenFingerprintCache(repositoryRoot string) *FingerprintCache {
-	cache := &FingerprintCache{path: filepath.Join(repositoryRoot, ".aoci", fingerprintCacheFile),
+	cache := &FingerprintCache{path: filepath.Join(assetroot.Root(repositoryRoot), ".aoci", fingerprintCacheFile),
 		entries: map[string]fingerprintCacheEntry{}, seen: map[string]bool{}}
 	switch strings.ToLower(strings.TrimSpace(os.Getenv(FingerprintCacheEnv))) {
 	case "off", "0", "false":

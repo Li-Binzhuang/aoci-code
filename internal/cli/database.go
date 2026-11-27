@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"github.com/aoci-spec/aoci-code/internal/cognition"
 	"github.com/aoci-spec/aoci-code/internal/config"
 	"github.com/aoci-spec/aoci-code/internal/dbevidence"
@@ -300,7 +301,7 @@ func writeDatabaseJSON(cmd *cobra.Command, value any) error {
 // one source. A repository with no index has none; one whose index does not
 // load cannot be counted, and the caller refuses rather than guess zero.
 func databaseEntriesOfSource(root, indexPath, sourceID string) (int, bool) {
-	if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(indexPath))); os.IsNotExist(err) {
+	if _, err := os.Lstat(filepath.Join(assetroot.Root(root), filepath.FromSlash(indexPath))); os.IsNotExist(err) {
 		return 0, true
 	}
 	set, err := cognition.Load(root, indexPath)

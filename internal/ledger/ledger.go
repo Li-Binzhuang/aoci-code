@@ -46,6 +46,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"os"
 	"path/filepath"
 	"strings"
@@ -202,7 +203,7 @@ type Event struct {
 }
 
 func ledgerPath(root string) string {
-	return filepath.Join(root, ".aoci", "ledger.jsonl")
+	return filepath.Join(assetroot.Root(root), ".aoci", "ledger.jsonl")
 }
 
 // Append appends one event.

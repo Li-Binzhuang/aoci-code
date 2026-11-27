@@ -18,6 +18,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"github.com/aoci-spec/aoci-code/internal/bootstrapapply"
 	"github.com/aoci-spec/aoci-code/internal/cognitionplan"
 	"github.com/aoci-spec/aoci-code/internal/config"
@@ -583,7 +584,7 @@ func loadOnboardingApproval(root string) (*pendingApproval, *humanApprovalResult
 			[]string{"--repo", root, "cognition", "onboard", "status", "--json"}), "\n")}
 	}
 	approvalPath, approvalRel := onboarding.HumanApprovalPath(root, session)
-	envelopePath := filepath.Join(root, filepath.FromSlash(session.EnvelopeArtifact))
+	envelopePath := filepath.Join(assetroot.SourceOrAsset(root, session.EnvelopeArtifact))
 	pending := &pendingApproval{
 		kind: machinecontract.HumanApprovalKindOnboarding, operation: session.Operation, eligible: true,
 		approvalPath: approvalPath, approvalRel: approvalRel,

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"os"
 	"path/filepath"
 	"sort"
@@ -915,7 +916,7 @@ func Abort(root string) (*Session, error) {
 	if session.TransactionState != "not_started" || session.ApprovalArtifact != "" {
 		return nil, fmt.Errorf("onboarding_abort_after_approval_forbidden")
 	}
-	abortDir := filepath.Join(root, ".aoci", "onboarding", "aborted")
+	abortDir := filepath.Join(assetroot.Root(root), ".aoci", "onboarding", "aborted")
 	if err := os.MkdirAll(abortDir, 0o700); err != nil {
 		return nil, err
 	}
@@ -1102,7 +1103,7 @@ func ensureRuntimeBoundary(root, locale string) error {
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(root, ".aoci", ".gitignore")
+	path := filepath.Join(assetroot.Root(root), ".aoci", ".gitignore")
 	if existing, err := os.ReadFile(path); err == nil {
 		if string(existing) == content {
 			return nil

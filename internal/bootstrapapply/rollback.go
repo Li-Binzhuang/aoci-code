@@ -3,6 +3,7 @@ package bootstrapapply
 import (
 	"bytes"
 	"fmt"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"os"
 	"path/filepath"
 
@@ -69,16 +70,16 @@ func Rollback(root, transactionID string) (*ApplyResult, error) {
 		if target.DiskState != StatePostimage {
 			return nil, fmt.Errorf("bootstrap_recovery_conflict: %s", path)
 		}
-		recoveryTarget := filepath.Join(absRoot, ".aoci", "transactions", "bootstrap-"+transactionID, "recovered", fmt.Sprintf("%02d-%s", index, filepath.Base(path)))
+		recoveryTarget := filepath.Join(assetroot.Root(absRoot), ".aoci", "transactions", "bootstrap-"+transactionID, "recovered", fmt.Sprintf("%02d-%s", index, filepath.Base(path)))
 		if err := bootstrapFault("before_rollback_" + target.Kind); err != nil {
 			return nil, err
 		}
 		formalTarget := formalPostimageByPath(&intent.Envelope, path)
 		if formalTarget != nil && formalTarget.PreimageSHA256 != "" {
-			if err := afs.AtomicWriteCAS(filepath.Join(absRoot, filepath.FromSlash(path)), []byte(formalTarget.PreimageContent), target.ActualSHA256); err != nil {
+			if err := afs.AtomicWriteCAS(filepath.Join(assetroot.SourceOrAsset(absRoot, path)), []byte(formalTarget.PreimageContent), target.ActualSHA256); err != nil {
 				return nil, fmt.Errorf("bootstrap_rollback_restore_failed[%s]: %w", path, err)
 			}
-		} else if err := afs.AtomicMoveCAS(filepath.Join(absRoot, filepath.FromSlash(path)), recoveryTarget, target.ActualSHA256); err != nil {
+		} else if err := afs.AtomicMoveCAS(filepath.Join(assetroot.SourceOrAsset(absRoot, path)), recoveryTarget, target.ActualSHA256); err != nil {
 			return nil, fmt.Errorf("bootstrap_rollback_move_failed[%s]: %w", path, err)
 		}
 		if err := bootstrapFault("after_rollback_" + target.Kind); err != nil {

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"io"
 	"os"
 	"path/filepath"
@@ -19,11 +20,11 @@ import (
 )
 
 func SessionPath(root string) string {
-	return filepath.Join(root, ".aoci", "onboarding", "active.json")
+	return filepath.Join(assetroot.Root(root), ".aoci", "onboarding", "active.json")
 }
 
 func artifactPath(root string, session *Session, name string) string {
-	return filepath.Join(root, ".aoci", "onboarding", session.OnboardingSessionID, "artifacts", name)
+	return filepath.Join(assetroot.Root(root), ".aoci", "onboarding", session.OnboardingSessionID, "artifacts", name)
 }
 
 func Load(root string) (*Session, bool, error) {
@@ -100,7 +101,7 @@ func saveArtifactBytes(root string, session *Session, name string, data []byte) 
 
 func readArtifact(root, relative string) ([]byte, error) {
 	clean := filepath.Clean(filepath.FromSlash(relative))
-	base := filepath.Join(root, ".aoci", "onboarding")
+	base := filepath.Join(assetroot.Root(root), ".aoci", "onboarding")
 	abs := filepath.Join(root, clean)
 	rel, err := filepath.Rel(base, abs)
 	if err != nil || rel == ".." || len(rel) >= 3 && rel[:3] == ".."+string(filepath.Separator) {

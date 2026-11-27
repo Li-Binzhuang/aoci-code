@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"io"
 	"os"
 	"path/filepath"
@@ -85,7 +86,7 @@ func Path(root string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%w: repository root: %v", ErrCheckpointInvalid, err)
 	}
-	return filepath.Join(absolute, ".aoci", "drafts", "code-cognition", "optimization-active.json"), nil
+	return filepath.Join(assetroot.Root(absolute), ".aoci", "drafts", "code-cognition", "optimization-active.json"), nil
 }
 
 // Create atomically publishes a new active checkpoint only when none exists.

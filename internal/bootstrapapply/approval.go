@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"github.com/aoci-spec/aoci-code/internal/cognitiontxn"
 	"github.com/aoci-spec/aoci-code/internal/config"
 	"github.com/aoci-spec/aoci-code/internal/ledger"
@@ -135,7 +136,7 @@ func matureGovernanceHistoryPresent(root string) (bool, error) {
 	for _, relative := range []string{
 		".aoci/curation.json",
 	} {
-		_, err := os.Lstat(filepath.Join(root, filepath.FromSlash(relative)))
+		_, err := os.Lstat(filepath.Join(assetroot.SourceOrAsset(root, relative)))
 		switch {
 		case err == nil:
 			return true, nil
@@ -152,7 +153,7 @@ func matureGovernanceHistoryPresent(root string) (bool, error) {
 		".aoci/drafts",
 		".aoci/transactions/history",
 	} {
-		present, err := nonEmptyGovernancePath(filepath.Join(root, filepath.FromSlash(relative)))
+		present, err := nonEmptyGovernancePath(filepath.Join(assetroot.SourceOrAsset(root, relative)))
 		if err != nil {
 			return false, err
 		}

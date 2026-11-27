@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"os"
 	"path/filepath"
 	"sort"
@@ -411,7 +412,7 @@ func planCognitionVolumeUpdatesMode(
 			continue
 		}
 		if item.rel != "" {
-			fingerprint, err := baseline.HashFile(filepath.Join(root, filepath.FromSlash(item.rel)))
+			fingerprint, err := baseline.HashFile(filepath.Join(assetroot.SourceOrAsset(root, item.rel)))
 			if err != nil || (fingerprint.SHA256 != item.sourceSHA256 && !(dryRun && item.sourceSHA256 == "")) {
 				return nil, &Fail{Code: errWriteConflict, Msg: writeMessage("entry.volume.source_conflict", "code:"+item.rel), Hint: writeMessage("entry.batch.hint.refresh_binding"), ConflictKind: writeConflictPlanStale}
 			}
@@ -593,7 +594,7 @@ func planCognitionVolumeUpdatesMode(
 
 	paths := loaded.paths
 	primary := participants[0]
-	paths.IndexPath = filepath.Join(root, filepath.FromSlash(primary.Path))
+	paths.IndexPath = filepath.Join(assetroot.SourceOrAsset(root, primary.Path))
 	rc := &repoCtx{cfg: loaded.cfg, paths: paths, text: string(loaded.set.Volumes[primary.VolumeID].Raw), bl: loaded.bl}
 	preIdentity := cognitionVolumeTransitionIdentity(participants, false)
 	postIdentity := cognitionVolumeTransitionIdentity(participants, true)
@@ -1264,7 +1265,7 @@ func codeAssetInPostimage(root string, recovery *atomicBatchRecovery) bool {
 		if asset.VolumeID != "code" {
 			continue
 		}
-		current, err := baseline.HashFile(filepath.Join(root, filepath.FromSlash(asset.Path)))
+		current, err := baseline.HashFile(filepath.Join(assetroot.SourceOrAsset(root, asset.Path)))
 		return err == nil && current.SHA256 == asset.PostSHA256
 	}
 	return false
@@ -1278,7 +1279,7 @@ func databaseAssetInPostimage(root string, recovery *atomicBatchRecovery) bool {
 		if asset.VolumeID != "database" {
 			continue
 		}
-		current, err := baseline.HashFile(filepath.Join(root, filepath.FromSlash(asset.Path)))
+		current, err := baseline.HashFile(filepath.Join(assetroot.SourceOrAsset(root, asset.Path)))
 		return err == nil && current.SHA256 == asset.PostSHA256
 	}
 	return false
@@ -1458,7 +1459,7 @@ func commitCognitionVolumeBatchLocked(root, source string, plan *atomicBatchPlan
 		recovery := atomicBatchRecovery{Version: 4, BatchKey: plan.batchKey, PreIndexSHA256: plan.indexHash, PostIndexSHA256: plan.finalText,
 			BaselinePreState: baselineStateName, BaselinePreSHA: baselineSHA}
 		for _, target := range volumePlan.targets {
-			preimage, readErr := os.ReadFile(filepath.Join(root, filepath.FromSlash(target.Path)))
+			preimage, readErr := os.ReadFile(filepath.Join(assetroot.SourceOrAsset(root, target.Path)))
 			if readErr != nil || governanceBytesSHA256(preimage) != target.PreSHA {
 				return "", false, &Fail{Code: errWriteConflict, Msg: writeMessage("entry.volume.target_conflict", target.VolumeID), Hint: writeMessage("entry.batch.hint.replan")}
 			}
@@ -1498,7 +1499,7 @@ func commitCognitionVolumeBatchLocked(root, source string, plan *atomicBatchPlan
 		volumePlan.recovery = &recovery
 	}
 	for _, target := range volumePlan.targets {
-		targetAbs := filepath.Join(root, filepath.FromSlash(target.Path))
+		targetAbs := filepath.Join(assetroot.SourceOrAsset(root, target.Path))
 		if resumingReceipt {
 			if settleErr := afs.SettlePendingAtomicWriteCAS(targetAbs); settleErr != nil {
 				return writeMessage("entry.volume.recovery_required"), false, nil
@@ -1519,7 +1520,7 @@ func commitCognitionVolumeBatchLocked(root, source string, plan *atomicBatchPlan
 			}
 			continue
 		}
-		writeErr := writeAtomicIndex(filepath.Join(root, filepath.FromSlash(target.Path)), target.PostRaw, target.PreSHA)
+		writeErr := writeAtomicIndex(filepath.Join(assetroot.SourceOrAsset(root, target.Path)), target.PostRaw, target.PreSHA)
 		if writeErr != nil {
 			states := inspectVolumeTargetStates(root, volumePlan.targets)
 			if states == "preimage" {
@@ -1637,13 +1638,13 @@ func validateVolumePlanPrewrite(root string, volumePlan *cognitionVolumeBatchPla
 		}
 	}
 	for rel, expected := range volumePlan.sourceFingerprints {
-		current, err := baseline.HashFile(filepath.Join(root, filepath.FromSlash(rel)))
+		current, err := baseline.HashFile(filepath.Join(assetroot.SourceOrAsset(root, rel)))
 		if err != nil || current.SHA256 != expected.SHA256 {
 			return &Fail{Code: errWriteConflict, Msg: writeMessage("entry.batch.prewrite_source_conflict", rel), Hint: writeMessage("entry.batch.hint.refresh_binding"), ConflictKind: writeConflictPlanStale}
 		}
 	}
 	for _, target := range volumePlan.targets {
-		targetAbs := filepath.Join(root, filepath.FromSlash(target.Path))
+		targetAbs := filepath.Join(assetroot.SourceOrAsset(root, target.Path))
 		if volumePlan.recovery != nil {
 			if settleErr := afs.SettlePendingAtomicWriteCAS(targetAbs); settleErr != nil {
 				return &Fail{Code: errWriteConflict, Msg: writeMessage("entry.batch.prewrite_source_conflict", target.Path), Hint: writeMessage("entry.batch.hint.refresh_binding"), ConflictKind: writeConflictPlanStale}
@@ -1671,10 +1672,10 @@ func validateVolumePlanPrewrite(root string, volumePlan *cognitionVolumeBatchPla
 func inspectVolumeTargetStates(root string, targets []cognitionVolumeWriteTarget) string {
 	pre, post := true, true
 	for _, target := range targets {
-		if afs.SettlePendingAtomicWriteCAS(filepath.Join(root, filepath.FromSlash(target.Path))) != nil {
+		if afs.SettlePendingAtomicWriteCAS(filepath.Join(assetroot.SourceOrAsset(root, target.Path))) != nil {
 			return "unknown"
 		}
-		current, err := baseline.HashFile(filepath.Join(root, filepath.FromSlash(target.Path)))
+		current, err := baseline.HashFile(filepath.Join(assetroot.SourceOrAsset(root, target.Path)))
 		if err != nil {
 			return "unknown"
 		}
@@ -1694,7 +1695,7 @@ func inspectVolumeTargetStates(root string, targets []cognitionVolumeWriteTarget
 }
 
 func volumeRecoveryBaselinePreimage(root string) (string, string, error) {
-	path := filepath.Join(root, ".aoci", "baseline.json")
+	path := filepath.Join(assetroot.Root(root), ".aoci", "baseline.json")
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return "absent", "", nil
@@ -1718,11 +1719,11 @@ func recoveryGuardMismatch(root string, recovery *atomicBatchRecovery) string {
 		assets[asset.Path] = asset
 	}
 	for _, guard := range recovery.Guards {
-		info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(guard.Path)))
+		info, err := os.Lstat(filepath.Join(assetroot.SourceOrAsset(root, guard.Path)))
 		if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
 			return guard.VolumeID
 		}
-		current, err := baseline.HashFile(filepath.Join(root, filepath.FromSlash(guard.Path)))
+		current, err := baseline.HashFile(filepath.Join(assetroot.SourceOrAsset(root, guard.Path)))
 		if err != nil {
 			return guard.VolumeID
 		}
@@ -1784,7 +1785,7 @@ func advanceCognitionVolumeBaseline(root string, state *baseline.Baseline, plan 
 		return false, false, writeMessage("entry.volume.guard_changed_after_write", guardID)
 	}
 	for rel, fingerprint := range plan.volumePlan.sourceFingerprints {
-		current, err := baseline.HashFile(filepath.Join(root, filepath.FromSlash(rel)))
+		current, err := baseline.HashFile(filepath.Join(assetroot.SourceOrAsset(root, rel)))
 		if err != nil || current.SHA256 != fingerprint.SHA256 {
 			return false, false, writeMessage("entry.batch.source_drift", rel)
 		}
@@ -1810,7 +1811,7 @@ func advanceCognitionVolumeBaseline(root string, state *baseline.Baseline, plan 
 		if !ok {
 			return false, false, writeMessage("entry.batch.postimage_unconfirmed")
 		}
-		targetPath := filepath.Join(root, filepath.FromSlash(rel))
+		targetPath := filepath.Join(assetroot.SourceOrAsset(root, rel))
 		info, statErr := os.Lstat(targetPath)
 		if statErr != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
 			return false, false, writeMessage("entry.volume.guard_changed_after_write", volumeID)
@@ -1839,7 +1840,7 @@ func advanceCognitionVolumeBaseline(root string, state *baseline.Baseline, plan 
 		return false, baselinePublished, writeMessage("entry.volume.recovery_required")
 	}
 	for _, target := range plan.volumePlan.targets {
-		current, err := baseline.HashFile(filepath.Join(root, filepath.FromSlash(target.Path)))
+		current, err := baseline.HashFile(filepath.Join(assetroot.SourceOrAsset(root, target.Path)))
 		if err != nil || current.SHA256 != target.PostSHA {
 			return false, baselinePublished, writeMessage("entry.volume.recovery_required")
 		}
@@ -1913,7 +1914,7 @@ func reconcileCognitionVolumeBatchLocked(root, source string, plan *atomicBatchP
 		if planErr != nil || parallel == nil || parallel.LogicalPlan != receipt.LogicalPlan {
 			return "", false, &Fail{Code: errWriteConflict, Msg: "code_candidate_receipt_stale", Hint: writeMessage("entry.batch.hint.replan"), ConflictKind: writeConflictPlanStale}
 		}
-		current, readErr := os.ReadFile(filepath.Join(root, filepath.FromSlash(parallel.CodeVolumePath)))
+		current, readErr := os.ReadFile(filepath.Join(assetroot.SourceOrAsset(root, parallel.CodeVolumePath)))
 		if readErr != nil {
 			return "", false, &Fail{Code: errWriteConflict, Msg: "code_candidate_volume_preimage_stale", Hint: writeMessage("entry.batch.hint.replan"), ConflictKind: writeConflictPlanStale}
 		}
@@ -2014,7 +2015,7 @@ func reprojectParallelSiblingUnderLock(root string, plan *atomicBatchPlan) *Fail
 	if code == nil {
 		return nil
 	}
-	current, readErr := os.ReadFile(filepath.Join(root, filepath.FromSlash(code.Path)))
+	current, readErr := os.ReadFile(filepath.Join(assetroot.SourceOrAsset(root, code.Path)))
 	if readErr != nil {
 		return &Fail{Code: errWriteConflict, Msg: "code_candidate_volume_preimage_stale", Hint: writeMessage("entry.batch.hint.replan"), ConflictKind: writeConflictPlanStale}
 	}
@@ -2136,7 +2137,7 @@ func recordZeroWriteSiblingApplied(root string, plan *atomicBatchPlan) string {
 	if err != nil || parallel == nil || parallel.LogicalPlan != volumePlan.codeReceipt.LogicalPlan {
 		return ""
 	}
-	current, readErr := os.ReadFile(filepath.Join(root, filepath.FromSlash(parallel.CodeVolumePath)))
+	current, readErr := os.ReadFile(filepath.Join(assetroot.SourceOrAsset(root, parallel.CodeVolumePath)))
 	if readErr != nil {
 		return "code_parallel_applied_persist_failed"
 	}

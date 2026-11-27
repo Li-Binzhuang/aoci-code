@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"os"
 	"path/filepath"
 	"strings"
@@ -82,7 +83,7 @@ type rootOverviewReceipt struct {
 }
 
 func rootOverviewReceiptPath(root string) string {
-	return filepath.Join(root, ".aoci", "transactions", rootOverviewReceiptName)
+	return filepath.Join(assetroot.Root(root), ".aoci", "transactions", rootOverviewReceiptName)
 }
 
 // rootOverviewFields reads the two authored lines of a Root. A Root without
@@ -274,7 +275,7 @@ func applyRootOverview(root, source string, in rootOverviewIn) (written *rootOve
 	// never bind it, and an absent record is not enrolled here. Its postimage
 	// is decoded from the very bytes whose digest the CAS will demand, so a
 	// version another writer put there in between is refused, never overwritten.
-	baselinePath := filepath.Join(root, ".aoci", "baseline.json")
+	baselinePath := filepath.Join(assetroot.Root(root), ".aoci", "baseline.json")
 	baselineRaw, readErr := os.ReadFile(baselinePath)
 	if readErr == nil {
 		state, decodeErr := baseline.Decode(baselineRaw)
@@ -416,7 +417,7 @@ func completeRootOverviewLocked(root, source string, resuming bool) (progress ro
 		return progress, &Fail{Code: errWriteConflict, Msg: "root_overview_other_transaction_pending: " + other}
 	}
 	rootPath := filepath.Join(root, rootOverviewRootPath)
-	baselinePath := filepath.Join(root, ".aoci", "baseline.json")
+	baselinePath := filepath.Join(assetroot.Root(root), ".aoci", "baseline.json")
 	type participant struct {
 		path, rel, pre, post, image, name string
 		atPreimage                        bool

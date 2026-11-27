@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"os"
 	"path/filepath"
 	"time"
@@ -149,7 +150,7 @@ func pauseScopeActivation(cmd *cobra.Command, root string, preview *scopechange.
 		return managedScopeExitError(err)
 	}
 	// Separate attempts never replace a preview that a human may be reviewing.
-	directory, err := os.MkdirTemp(filepath.Join(root, ".aoci", "scope-change"), "activate-")
+	directory, err := os.MkdirTemp(filepath.Join(assetroot.Root(root), ".aoci", "scope-change"), "activate-")
 	if err != nil {
 		return managedScopeExitError(err)
 	}

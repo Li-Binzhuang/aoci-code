@@ -14,6 +14,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"os"
 	"path/filepath"
 	"sort"
@@ -95,7 +96,7 @@ type DatabaseCognitionBindings struct {
 
 // baselinePath returns the absolute path of the Baseline file.
 func baselinePath(root string) string {
-	return filepath.Join(root, ".aoci", "baseline.json")
+	return filepath.Join(assetroot.Root(root), ".aoci", "baseline.json")
 }
 
 // nowISO returns the current UTC ISO8601 time.

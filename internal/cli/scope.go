@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"github.com/aoci-spec/aoci-code/internal/baseline"
 	"github.com/aoci-spec/aoci-code/internal/cognition"
 	"github.com/aoci-spec/aoci-code/internal/cognitionbudget"
@@ -1074,7 +1075,7 @@ func buildScopePolicyStatus(root string, includeDrift bool) (*scopePolicyStatus,
 	if !status.PolicyIdentityAligned || !status.BudgetIdentityAligned {
 		status.Stage = "scope_change_required"
 	}
-	raw, readErr := os.ReadFile(filepath.Join(root, filepath.FromSlash(cfg.IndexPath)))
+	raw, readErr := os.ReadFile(filepath.Join(assetroot.Root(root), filepath.FromSlash(cfg.IndexPath)))
 	if readErr == nil {
 		status.Budget, err = buildScopeStatusBudget(root, cfg, raw)
 		if err != nil {

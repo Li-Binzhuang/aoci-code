@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -184,7 +185,7 @@ func advanceTransaction(root string, intent *RecoveryIntent, resuming bool) (*Ap
 		if err != nil {
 			return nil, err
 		}
-		targetPath := filepath.Join(root, filepath.FromSlash(target.Path))
+		targetPath := filepath.Join(assetroot.SourceOrAsset(root, target.Path))
 		if target.PreimageSHA256 != "" {
 			if err := afs.AtomicWriteCAS(targetPath, data, target.PreimageSHA256); err != nil {
 				return nil, fmt.Errorf("bootstrap_atomic_replace_failed[%s]: %w", target.Path, err)
@@ -212,7 +213,7 @@ func advanceTransaction(root string, intent *RecoveryIntent, resuming bool) (*Ap
 		if err != nil {
 			return nil, err
 		}
-		if err := afs.AtomicCreateCASMode(filepath.Join(root, ".aoci", "baseline.json"), data, 0o644); err != nil {
+		if err := afs.AtomicCreateCASMode(filepath.Join(assetroot.Root(root), ".aoci", "baseline.json"), data, 0o644); err != nil {
 			return nil, fmt.Errorf("bootstrap_baseline_create_failed: %w", err)
 		}
 		if err := bootstrapFault("after_publish_baseline"); err != nil {
@@ -306,7 +307,7 @@ func ensureRuntimeBoundary(root string, envelope *ApplyEnvelope) error {
 			return err
 		}
 	}
-	path := filepath.Join(root, ".aoci", ".gitignore")
+	path := filepath.Join(assetroot.Root(root), ".aoci", ".gitignore")
 	if info, err := os.Lstat(path); err == nil {
 		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 			return fmt.Errorf("bootstrap_runtime_gitignore_wrong_type")
@@ -370,7 +371,7 @@ func stageEnvelope(root, transactionID string, envelope *ApplyEnvelope) ([]Stagi
 	staging := make([]StagingPostimage, 0, len(posts))
 	for index, post := range posts {
 		rel := filepath.ToSlash(filepath.Join(".aoci", "transactions", "bootstrap-"+transactionID, "staging", fmt.Sprintf("%02d.post", index)))
-		path := filepath.Join(root, filepath.FromSlash(rel))
+		path := filepath.Join(assetroot.SourceOrAsset(root, rel))
 		if state, _, _ := classifyPath(path, post.sha); state == StatePostimage {
 			staging = append(staging, StagingPostimage{Path: post.path, SHA256: post.sha, ByteSize: int64(len(post.data)), StagingRel: rel})
 			continue
@@ -396,7 +397,7 @@ func readStagedPostimage(root string, intent *RecoveryIntent, path string) ([]by
 		if staged.Path != path {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(staged.StagingRel)))
+		data, err := os.ReadFile(filepath.Join(assetroot.SourceOrAsset(root, staged.StagingRel)))
 		if err != nil || sha256Hex(data) != staged.SHA256 || int64(len(data)) != staged.ByteSize {
 			return nil, fmt.Errorf("bootstrap_staging_invalid: %s", path)
 		}
@@ -494,19 +495,19 @@ func transactionIdentity(envelope *ApplyEnvelope, approval *Approval) string {
 }
 
 func intentPath(root, transactionID string) string {
-	return filepath.Join(root, ".aoci", "transactions", "bootstrap-"+transactionID+".json")
+	return filepath.Join(assetroot.Root(root), ".aoci", "transactions", "bootstrap-"+transactionID+".json")
 }
 
 func archivePath(root, transactionID string) string {
-	return filepath.Join(root, ".aoci", "transactions", "history", "bootstrap-"+transactionID+".json")
+	return filepath.Join(assetroot.Root(root), ".aoci", "transactions", "history", "bootstrap-"+transactionID+".json")
 }
 
 func completionPath(root, transactionID string) string {
-	return filepath.Join(root, ".aoci", "transactions", "bootstrap-"+transactionID, "completion.json")
+	return filepath.Join(assetroot.Root(root), ".aoci", "transactions", "bootstrap-"+transactionID, "completion.json")
 }
 
 func rollbackPath(root, transactionID string) string {
-	return filepath.Join(root, ".aoci", "transactions", "bootstrap-"+transactionID, "rollback.json")
+	return filepath.Join(assetroot.Root(root), ".aoci", "transactions", "bootstrap-"+transactionID, "rollback.json")
 }
 
 func rejectOtherPending(root, allowedTransactionID string) error {

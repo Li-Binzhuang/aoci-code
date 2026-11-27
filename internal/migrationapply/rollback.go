@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"fmt"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"os"
 	"path/filepath"
 
@@ -73,7 +74,7 @@ func Rollback(root, transactionID string) (*ApplyResult, error) {
 		if err := migrationFault("before_rollback_root"); err != nil {
 			return nil, err
 		}
-		if err := afs.AtomicWriteCAS(filepath.Join(absRoot, "aoci.txt"), legacyBytes, intent.Envelope.Root.PostSHA256); err != nil {
+		if err := afs.AtomicWriteCAS(filepath.Join(assetroot.Root(absRoot), "aoci.txt"), legacyBytes, intent.Envelope.Root.PostSHA256); err != nil {
 			return nil, fmt.Errorf("migration_rollback_root_cas_failed: %w", err)
 		}
 		if err := migrationFault("after_rollback_root"); err != nil {
@@ -86,7 +87,7 @@ func Rollback(root, transactionID string) (*ApplyResult, error) {
 		if err := migrationFault("before_rollback_baseline"); err != nil {
 			return nil, err
 		}
-		if err := afs.AtomicWriteCAS(filepath.Join(absRoot, ".aoci", "baseline.json"), baselineBytes, intent.Envelope.Baseline.PostSHA256); err != nil {
+		if err := afs.AtomicWriteCAS(filepath.Join(assetroot.Root(absRoot), ".aoci", "baseline.json"), baselineBytes, intent.Envelope.Baseline.PostSHA256); err != nil {
 			return nil, fmt.Errorf("migration_rollback_baseline_cas_failed: %w", err)
 		}
 		if err := migrationFault("after_rollback_baseline"); err != nil {
@@ -107,11 +108,11 @@ func Rollback(root, transactionID string) (*ApplyResult, error) {
 		if target.DiskState != cognitiontxn.StatePostimage {
 			return nil, fmt.Errorf("migration_recovery_conflict: %s", path)
 		}
-		recoveryTarget := filepath.Join(absRoot, ".aoci", "transactions", "migration-"+transactionID, "recovered", fmt.Sprintf("%02d-%s", index, filepath.Base(path)))
+		recoveryTarget := filepath.Join(assetroot.Root(absRoot), ".aoci", "transactions", "migration-"+transactionID, "recovered", fmt.Sprintf("%02d-%s", index, filepath.Base(path)))
 		if err := migrationFault("before_rollback_" + target.Kind); err != nil {
 			return nil, err
 		}
-		if err := afs.AtomicMoveCAS(filepath.Join(absRoot, filepath.FromSlash(path)), recoveryTarget, target.ActualSHA256); err != nil {
+		if err := afs.AtomicMoveCAS(filepath.Join(assetroot.SourceOrAsset(absRoot, path)), recoveryTarget, target.ActualSHA256); err != nil {
 			return nil, fmt.Errorf("migration_rollback_move_failed[%s]: %w", path, err)
 		}
 		if err := migrationFault("after_rollback_" + target.Kind); err != nil {
@@ -162,7 +163,7 @@ func recoveredMigrationPaths(root, transactionID string, envelope *ApplyEnvelope
 		if !declared[path] {
 			continue
 		}
-		if info, err := os.Lstat(filepath.Join(root, ".aoci", "transactions", "migration-"+transactionID, "recovered", fmt.Sprintf("%02d-%s", index, filepath.Base(path)))); err == nil && info.Mode().IsRegular() {
+		if info, err := os.Lstat(filepath.Join(assetroot.Root(root), ".aoci", "transactions", "migration-"+transactionID, "recovered", fmt.Sprintf("%02d-%s", index, filepath.Base(path)))); err == nil && info.Mode().IsRegular() {
 			result = append(result, path)
 		}
 	}
@@ -178,11 +179,11 @@ func decodeSnapshotContent(encoded, digest string) ([]byte, error) {
 }
 
 func verifyLegacyPreimage(root string, snapshot *LegacySnapshot) error {
-	legacy, err := os.ReadFile(filepath.Join(root, "aoci.txt"))
+	legacy, err := os.ReadFile(filepath.Join(assetroot.Root(root), "aoci.txt"))
 	if err != nil || sha256Hex(legacy) != snapshot.LegacySHA256 {
 		return fmt.Errorf("migration_legacy_restore_invalid")
 	}
-	baselineBytes, err := os.ReadFile(filepath.Join(root, ".aoci", "baseline.json"))
+	baselineBytes, err := os.ReadFile(filepath.Join(assetroot.Root(root), ".aoci", "baseline.json"))
 	if err != nil || sha256Hex(baselineBytes) != snapshot.BaselineSHA256 {
 		return fmt.Errorf("migration_legacy_baseline_restore_invalid")
 	}

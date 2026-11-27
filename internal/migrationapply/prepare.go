@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"github.com/aoci-spec/aoci-code/internal/baseline"
 	"github.com/aoci-spec/aoci-code/internal/cognition"
 	"github.com/aoci-spec/aoci-code/internal/cognitionbaseline"
@@ -199,7 +200,7 @@ func validateSnapshotPlanBinding(snapshot *LegacySnapshot, plan *cognitionplan.P
 
 func validateLiveSnapshotPreimages(root string, snapshot *LegacySnapshot) error {
 	for _, item := range []struct{ relative, digest string }{{snapshot.LegacyPath, snapshot.LegacySHA256}, {snapshot.BaselinePath, snapshot.BaselineSHA256}} {
-		path := filepath.Join(root, filepath.FromSlash(item.relative))
+		path := filepath.Join(assetroot.SourceOrAsset(root, item.relative))
 		info, err := os.Lstat(path)
 		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 			return fmt.Errorf("migration_preimage_wrong_type: %s", item.relative)
@@ -218,7 +219,7 @@ func validateLiveSnapshotPreimages(root string, snapshot *LegacySnapshot) error 
 }
 
 func validateRuntimeBoundary(root string, boundary *FormalPostimage) error {
-	path := filepath.Join(root, filepath.FromSlash(boundary.Path))
+	path := filepath.Join(assetroot.SourceOrAsset(root, boundary.Path))
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -234,7 +235,7 @@ func validateRuntimeBoundary(root string, boundary *FormalPostimage) error {
 }
 
 func requireAbsent(root, relative string) error {
-	info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(relative)))
+	info, err := os.Lstat(filepath.Join(assetroot.SourceOrAsset(root, relative)))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}

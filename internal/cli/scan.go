@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"github.com/aoci-spec/aoci-code/internal/baseline"
 	"github.com/aoci-spec/aoci-code/internal/cognition"
 	"github.com/aoci-spec/aoci-code/internal/cognitionbudget"
@@ -163,6 +164,10 @@ func init() {
 			//
 			// This runs before the --dry-run return on purpose, so a dry run
 			// reports the same fact instead of promising a scan that would fail.
+			// An external index keeps the formal assets outside the source tree, so
+			// the walk never sees them. Record them from the asset root: governance
+			// compares each Volume against exactly this record.
+			recordExternalFormalAssets(root, cfg, snap)
 			if err := refuseGitHiddenFormalAssets(root, cfg, snap); err != nil {
 				return err
 			}
@@ -245,7 +250,7 @@ func refuseGitHiddenFormalAssets(
 		if _, recorded := snapshot[rel]; recorded {
 			continue
 		}
-		if _, statErr := os.Lstat(filepath.Join(root, filepath.FromSlash(rel))); statErr != nil {
+		if _, statErr := os.Lstat(filepath.Join(assetroot.SourceOrAsset(root, rel))); statErr != nil {
 			continue
 		}
 		ignored, rule := afs.PathIgnoredByGit(root, rel)
@@ -285,6 +290,30 @@ func formalAssetPaths(set *cognition.Set) []string {
 		paths = append(paths, volume.Descriptor.Path)
 	}
 	return sortedUniqueStrings(paths)
+}
+
+// recordExternalFormalAssets baselines the Root and its Volumes for a
+// repository whose formal assets live outside the source tree. The in-repo
+// layout gets the same records from the walk itself.
+func recordExternalFormalAssets(root string, cfg *config.Config, snapshot map[string]baseline.Fingerprint) {
+	if !assetroot.External(root) {
+		return
+	}
+	set, err := cognition.Load(root, cfg.IndexPath)
+	if err != nil || set == nil {
+		return
+	}
+	assetRoot := assetroot.Root(root)
+	for _, rel := range formalAssetPaths(set) {
+		if _, recorded := snapshot[rel]; recorded {
+			continue
+		}
+		fingerprint, hashErr := baseline.HashFile(filepath.Join(assetRoot, filepath.FromSlash(rel)))
+		if hashErr != nil {
+			continue
+		}
+		snapshot[rel] = fingerprint
+	}
 }
 
 func sortedUniqueStrings(values []string) []string {

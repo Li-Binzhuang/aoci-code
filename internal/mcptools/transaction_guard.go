@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"github.com/aoci-spec/aoci-code/internal/cognition"
 	"github.com/aoci-spec/aoci-code/internal/cognitiontxn"
 	afs "github.com/aoci-spec/aoci-code/internal/fs"
@@ -38,7 +39,7 @@ func pendingCognitionDeliveryFail(root string, set *cognition.Set) *Fail {
 	}
 
 	for _, rel := range volumegovernance.GuardedAtomicWritePaths(set) {
-		path := filepath.Join(root, filepath.FromSlash(rel))
+		path := filepath.Join(assetroot.SourceOrAsset(root, rel))
 		for _, suffix := range afs.AtomicCASExchangeSuffixes() {
 			if _, statErr := os.Lstat(path + suffix); statErr == nil {
 				return &Fail{
@@ -61,7 +62,7 @@ func pendingCognitionDeliveryFail(root string, set *cognition.Set) *Fail {
 // A Header recovery receipt binds the complete index pre/postimage; letting Entries or a removal continue would make
 // the same Header run lose its provable recovery point forever.
 func pendingHeaderTransactionFail(root string) *Fail {
-	directory := filepath.Join(root, ".aoci", "transactions")
+	directory := filepath.Join(assetroot.Root(root), ".aoci", "transactions")
 	entries, err := os.ReadDir(directory)
 	if os.IsNotExist(err) {
 		return nil

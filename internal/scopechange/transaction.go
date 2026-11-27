@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"os"
 	"path/filepath"
 	"strings"
@@ -468,10 +469,10 @@ func advance(root string, intent *RecoveryIntent, resuming bool) (result *Result
 		if err != nil {
 			return nil, err
 		}
-		if err := afs.AtomicWriteCAS(filepath.Join(root, filepath.FromSlash(image.Path)), data, image.PreimageSHA256); err != nil {
+		if err := afs.AtomicWriteCAS(filepath.Join(assetroot.SourceOrAsset(root, image.Path)), data, image.PreimageSHA256); err != nil {
 			// The exchange can land before its clean-up fails (rv96): a target
 			// already at this transaction's postimage was published by it.
-			if current, hashErr := baseline.HashFile(filepath.Join(root, filepath.FromSlash(image.Path))); hashErr == nil &&
+			if current, hashErr := baseline.HashFile(filepath.Join(assetroot.SourceOrAsset(root, image.Path))); hashErr == nil &&
 				current.SHA256 == image.PostimageSHA256 && image.PostimageSHA256 != image.PreimageSHA256 {
 				written = append(written, image.Path)
 			}
@@ -577,7 +578,7 @@ func Rollback(repositoryRoot, transactionID string) (*Result, error) {
 		if !ok || digestBytes(preimage.PostimageBytes) != image.PreimageSHA256 {
 			return nil, fmt.Errorf("managed_scope_rollback_preimage_missing: %s", image.Path)
 		}
-		if err := afs.AtomicWriteCAS(filepath.Join(root, filepath.FromSlash(image.Path)), preimage.PostimageBytes, image.PostimageSHA256); err != nil {
+		if err := afs.AtomicWriteCAS(filepath.Join(assetroot.SourceOrAsset(root, image.Path)), preimage.PostimageBytes, image.PostimageSHA256); err != nil {
 			return nil, fmt.Errorf("managed_scope_rollback_failed[%s]: %w", image.Path, err)
 		}
 		recovered = append(recovered, image.Path)
@@ -632,7 +633,7 @@ func inspectIntent(root string, intent *RecoveryIntent, active bool) (*Status, e
 		Targets: []TargetStatus{}, RecoveryAvailable: active, RollbackAvailable: active}
 	pre, post, unknown := 0, 0, 0
 	for _, image := range formalImages(&intent.Preview) {
-		state, actual, err := cognitiontxn.Classify(filepath.Join(root, filepath.FromSlash(image.Path)), image.PreimageSHA256, image.PostimageSHA256, false)
+		state, actual, err := cognitiontxn.Classify(filepath.Join(assetroot.SourceOrAsset(root, image.Path)), image.PreimageSHA256, image.PostimageSHA256, false)
 		if err != nil {
 			return nil, err
 		}
@@ -698,7 +699,7 @@ func settlePreviewTargetsDeleteOnly(root string, preview *Preview) error {
 
 func classifyPreviewPreimages(root string, preview *Preview) error {
 	for _, image := range formalImages(preview) {
-		state, _, err := cognitiontxn.Classify(filepath.Join(root, filepath.FromSlash(image.Path)), image.PreimageSHA256, image.PostimageSHA256, false)
+		state, _, err := cognitiontxn.Classify(filepath.Join(assetroot.SourceOrAsset(root, image.Path)), image.PreimageSHA256, image.PostimageSHA256, false)
 		if err != nil || (state != cognitiontxn.StatePreimage && !(image.PreimageSHA256 == image.PostimageSHA256 && state == cognitiontxn.StatePostimage)) {
 			return fmt.Errorf("managed_scope_third_party_conflict: %s", image.Path)
 		}
@@ -709,7 +710,7 @@ func classifyPreviewPreimages(root string, preview *Preview) error {
 func capturePreimages(root string, preview *Preview) ([]FormalImage, error) {
 	result := []FormalImage{}
 	for _, image := range formalImages(preview) {
-		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(image.Path)))
+		data, err := os.ReadFile(filepath.Join(assetroot.SourceOrAsset(root, image.Path)))
 		if err != nil || digestBytes(data) != image.PreimageSHA256 {
 			return nil, fmt.Errorf("managed_scope_preimage_capture_failed: %s", image.Path)
 		}
@@ -797,7 +798,7 @@ func validateSourceGuardsWithCurationBasis(root string, intent *RecoveryIntent, 
 		return fmt.Errorf("managed_scope_source_guard_snapshot_changed")
 	}
 	for rel, expectedFingerprint := range expected {
-		fingerprint, err := baseline.HashFile(filepath.Join(root, filepath.FromSlash(rel)))
+		fingerprint, err := baseline.HashFile(filepath.Join(assetroot.SourceOrAsset(root, rel)))
 		if err != nil || fingerprint.SHA256 != expectedFingerprint.SHA256 {
 			return fmt.Errorf("managed_scope_source_guard_drift: %s", rel)
 		}
@@ -825,7 +826,7 @@ func internalVerify(root string, intent *RecoveryIntent) error {
 	if err != nil {
 		return err
 	}
-	indexBytes, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(cfg.IndexPath)))
+	indexBytes, err := os.ReadFile(filepath.Join(assetroot.Root(root), filepath.FromSlash(cfg.IndexPath)))
 	if err != nil || digestBytes(indexBytes) != intent.Preview.IndexPostimage.PostimageSHA256 {
 		return fmt.Errorf("index_postimage_invalid")
 	}
@@ -896,13 +897,13 @@ func saveResult(root, transactionID string, result *Result) error {
 
 func intentFilename(id string) string { return "scope-" + id + ".json" }
 func intentPath(root, id string) string {
-	return filepath.Join(root, ".aoci", "transactions", intentFilename(id))
+	return filepath.Join(assetroot.Root(root), ".aoci", "transactions", intentFilename(id))
 }
 func archivePath(root, id string) string {
-	return filepath.Join(root, ".aoci", "transactions", "history", intentFilename(id))
+	return filepath.Join(assetroot.Root(root), ".aoci", "transactions", "history", intentFilename(id))
 }
 func resultPath(root, id, status string) string {
-	return filepath.Join(root, ".aoci", "transactions", "scope-"+id, "result-"+safeFaultName(status)+".json")
+	return filepath.Join(assetroot.Root(root), ".aoci", "transactions", "scope-"+id, "result-"+safeFaultName(status)+".json")
 }
 func validTransactionID(value string) bool {
 	return len(value) == 24 && strings.Trim(value, "0123456789abcdef") == ""

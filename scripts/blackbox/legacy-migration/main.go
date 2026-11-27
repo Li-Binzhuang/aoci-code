@@ -19,6 +19,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -263,7 +264,7 @@ func authorLegacyRepository(released, root string, fixture legacyFixture) (*lega
 			return nil, err
 		}
 	}
-	if err := writeText(filepath.Join(root, ".aoci", "config.json"), "{\n  \"locale\": \""+round+"\"\n}\n"); err != nil {
+	if err := writeText(filepath.Join(assetroot.Root(root), ".aoci", "config.json"), "{\n  \"locale\": \""+round+"\"\n}\n"); err != nil {
 		return nil, err
 	}
 	for _, args := range [][]string{{"init", "-q"}, {"config", "user.email", "drill@example.invalid"}, {"config", "user.name", "drill"},

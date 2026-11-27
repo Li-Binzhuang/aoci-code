@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"github.com/aoci-spec/aoci-code/internal/cognitionplan"
 	"github.com/aoci-spec/aoci-code/internal/config"
 	"github.com/aoci-spec/aoci-code/internal/machinecontract"
@@ -103,7 +104,7 @@ func bindOnboardingCommands(root string, session *onboarding.Session, suffixes .
 }
 
 func onboardingShellPath(root, rel string) string {
-	return shellPathArgument(filepath.Join(root, filepath.FromSlash(rel)))
+	return shellPathArgument(filepath.Join(assetroot.SourceOrAsset(root, rel)))
 }
 
 // shellPathArgument quotes a path for a command handed to the user, so a root

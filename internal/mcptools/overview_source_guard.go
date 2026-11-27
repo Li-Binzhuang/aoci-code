@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"io"
 	"os"
 	"path/filepath"
@@ -67,7 +68,7 @@ func overviewDatabaseEvidenceDigest(root string) (string, bool) {
 	// exactly what it reads: a link, or any file that is not regular, ends
 	// the reuse instead of being skipped or opened (a FIFO would block).
 	for _, rel := range []string{".aoci", ".aoci/database", ".aoci/database/evidence", ".aoci/database-baseline.json"} {
-		if info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel))); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		if info, err := os.Lstat(filepath.Join(assetroot.SourceOrAsset(root, rel))); err == nil && info.Mode()&os.ModeSymlink != 0 {
 			return "", false
 		}
 	}
@@ -77,7 +78,7 @@ func overviewDatabaseEvidenceDigest(root string) (string, bool) {
 			return "", false
 		}
 	}
-	evidence := filepath.Join(root, ".aoci", "database", "evidence")
+	evidence := filepath.Join(assetroot.Root(root), ".aoci", "database", "evidence")
 	if info, err := os.Lstat(evidence); err == nil && info.IsDir() {
 		walkErr := filepath.WalkDir(evidence, func(path string, entry os.DirEntry, err error) error {
 			if err != nil {
@@ -323,7 +324,7 @@ func (guard *overviewSourceGuard) validateKind(root string, loaded *cognitionRep
 	// prepared this delivery already hashed every source through it.
 	cache := baseline.OpenFingerprintCache(root)
 	for path, expected := range guard.sources {
-		full := filepath.Join(root, filepath.FromSlash(path))
+		full := filepath.Join(assetroot.SourceOrAsset(root, path))
 		info, err := os.Lstat(full)
 		if err != nil || !info.Mode().IsRegular() || info.Size() != expected.Size {
 			return "source_changed", fmt.Errorf("overview_snapshot_changed")

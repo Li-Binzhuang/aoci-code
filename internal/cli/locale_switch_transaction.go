@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"io"
 	"os"
 	"path/filepath"
@@ -153,7 +154,7 @@ func applyLocaleSwitch(repositoryRoot, target string) (*config.Config, localeSwi
 	if cfg.LocaleMigration != nil && !(cfg.LocaleMigration.ToLocale == target && cfg.Locale == target) {
 		return nil, "", errors.New(cliMessage("locale.migration_in_progress", cfg.LocaleMigration.FromLocale, cfg.LocaleMigration.ToLocale))
 	}
-	indexPath := filepath.Join(root, filepath.FromSlash(cfg.IndexPath))
+	indexPath := filepath.Join(assetroot.Root(root), filepath.FromSlash(cfg.IndexPath))
 	indexPre, indexExists, err := readOptionalRegularFile(indexPath)
 	if err != nil {
 		return nil, "", errors.New(cliMessage("locale.read_index_error", err))
@@ -350,7 +351,7 @@ func advanceLocaleSwitch(root string, intent *localeSwitchIntent, resuming bool)
 		if err != nil {
 			return err
 		}
-		target := filepath.Join(root, filepath.FromSlash(image.Path))
+		target := filepath.Join(assetroot.SourceOrAsset(root, image.Path))
 		if err := afs.AtomicWriteCAS(target, postimage, image.PreimageSHA256); err != nil {
 			return fmt.Errorf("locale_switch_publish_failed[%s]: %w", image.Path, err)
 		}
@@ -402,7 +403,7 @@ func localeSwitchImageState(root string, image localeSwitchImage, resuming bool)
 			return "", err
 		}
 	}
-	state, _, err := cognitiontxn.Classify(filepath.Join(root, filepath.FromSlash(image.Path)),
+	state, _, err := cognitiontxn.Classify(filepath.Join(assetroot.SourceOrAsset(root, image.Path)),
 		image.PreimageSHA256, image.PostimageSHA256, false)
 	if err != nil {
 		return "", fmt.Errorf("locale_switch_target_unreadable[%s]: %w", image.Path, err)
@@ -428,7 +429,7 @@ func verifyLocaleSwitchPostimage(root string, intent *localeSwitchIntent) (*conf
 	if err != nil || cfg.Locale != intent.TargetLocale || cfg.LocaleMigration != nil {
 		return nil, errors.New("locale_switch_config_verification_failed")
 	}
-	indexRaw, err := readRegularFile(filepath.Join(root, filepath.FromSlash(cfg.IndexPath)))
+	indexRaw, err := readRegularFile(filepath.Join(assetroot.Root(root), filepath.FromSlash(cfg.IndexPath)))
 	if err != nil {
 		return nil, fmt.Errorf("locale_switch_marker_verification_failed: %w", err)
 	}
@@ -477,7 +478,7 @@ func localeSwitchGuards(set *cognition.Set) []localeSwitchGuard {
 
 func validateLocaleSwitchGuards(root string, guards []localeSwitchGuard) error {
 	for _, guard := range guards {
-		state, _, err := cognitiontxn.Classify(filepath.Join(root, filepath.FromSlash(guard.Path)), "", guard.SHA256, true)
+		state, _, err := cognitiontxn.Classify(filepath.Join(assetroot.SourceOrAsset(root, guard.Path)), "", guard.SHA256, true)
 		if err != nil || state != cognitiontxn.StatePostimage {
 			return fmt.Errorf("locale_switch_guard_drift: %s", guard.Path)
 		}
@@ -590,11 +591,11 @@ func loadLocaleSwitchIntent(path string) (*localeSwitchIntent, error) {
 }
 
 func localeSwitchIntentPath(root, transactionID string) string {
-	return filepath.Join(root, ".aoci", "transactions", localeSwitchOperation+"-"+transactionID+".json")
+	return filepath.Join(assetroot.Root(root), ".aoci", "transactions", localeSwitchOperation+"-"+transactionID+".json")
 }
 
 func localeSwitchArchivePath(root, transactionID string) string {
-	return filepath.Join(root, ".aoci", "transactions", "history", localeSwitchOperation+"-"+transactionID+".json")
+	return filepath.Join(assetroot.Root(root), ".aoci", "transactions", "history", localeSwitchOperation+"-"+transactionID+".json")
 }
 
 // readRegularFile reads a path that must be an existing regular file; a

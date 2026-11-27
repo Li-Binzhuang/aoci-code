@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -191,7 +192,7 @@ func prepare(root string, preparedAt time.Time) (*Preview, error) {
 		return nil, fmt.Errorf("database_bootstrap_projected_layout_invalid")
 	}
 
-	baselinePath := filepath.Join(absRoot, ".aoci", "baseline.json")
+	baselinePath := filepath.Join(assetroot.Root(absRoot), ".aoci", "baseline.json")
 	baselineRaw, err := readRegular(baselinePath)
 	if err != nil {
 		return nil, fmt.Errorf("database_bootstrap_baseline_invalid")

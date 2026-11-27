@@ -33,6 +33,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"io"
 	"math"
 	"math/rand"
@@ -190,7 +191,7 @@ var publishPreparedLockOwner = os.Link
 // AcquireIndexLock acquires the repository index write lock with the default parameters.
 // Success returns the lock handle; a timed-out wait returns an error wrapping ErrLockTimeout; other IO failures are returned as they are.
 func AcquireIndexLock(root string) (*Lock, error) {
-	return acquireLockWith(filepath.Join(root, ".aoci", "lock"), DefaultLockTimeout, DefaultLockStale)
+	return acquireLockWith(filepath.Join(assetroot.Root(root), ".aoci", "lock"), DefaultLockTimeout, DefaultLockStale)
 }
 
 // acquireLockWith is the parameterized form (tests inject a short timeout or staleness threshold; production always enters through AcquireIndexLock)

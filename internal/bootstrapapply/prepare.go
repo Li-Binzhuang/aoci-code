@@ -3,6 +3,7 @@ package bootstrapapply
 import (
 	"errors"
 	"fmt"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"os"
 	"path/filepath"
 	"strings"
@@ -112,11 +113,11 @@ func Prepare(repositoryRoot string, request *ApplyRequest) (*ApplyEnvelope, erro
 		ExpectedPreimage: PreimageAbsent, PostSHA256: sha256Hex([]byte(runtimeContent)),
 		ByteSize: int64(len([]byte(runtimeContent))), FileMode: "0644", Content: runtimeContent,
 	}
-	if info, statErr := os.Lstat(filepath.Join(root, ".aoci", ".gitignore")); statErr == nil {
+	if info, statErr := os.Lstat(filepath.Join(assetroot.Root(root), ".aoci", ".gitignore")); statErr == nil {
 		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 			return nil, fmt.Errorf("bootstrap_runtime_gitignore_wrong_type")
 		}
-		data, readErr := os.ReadFile(filepath.Join(root, ".aoci", ".gitignore"))
+		data, readErr := os.ReadFile(filepath.Join(assetroot.Root(root), ".aoci", ".gitignore"))
 		if readErr != nil || sha256Hex(data) != runtimeBoundary.PostSHA256 {
 			return nil, fmt.Errorf("bootstrap_runtime_gitignore_conflict")
 		}
@@ -135,7 +136,7 @@ func Prepare(repositoryRoot string, request *ApplyRequest) (*ApplyEnvelope, erro
 		preimageSHA256 := ""
 		preimageContent := ""
 		if id == "root" {
-			currentRoot, readErr := os.ReadFile(filepath.Join(root, "aoci.txt"))
+			currentRoot, readErr := os.ReadFile(filepath.Join(assetroot.Root(root), "aoci.txt"))
 			if readErr == nil {
 				official, matchErr := cognitionplan.OfficialMinimalSkeleton(root, currentRoot)
 				if matchErr != nil {
@@ -205,7 +206,7 @@ func Prepare(repositoryRoot string, request *ApplyRequest) (*ApplyEnvelope, erro
 }
 
 func requireAbsentRegularBoundary(root, relativePath string) error {
-	path := filepath.Join(root, filepath.FromSlash(relativePath))
+	path := filepath.Join(assetroot.SourceOrAsset(root, relativePath))
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil

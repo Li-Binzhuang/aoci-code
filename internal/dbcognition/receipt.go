@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/aoci-spec/aoci-code/internal/assetroot"
 	"io"
 	"os"
 	"path/filepath"
@@ -345,7 +346,7 @@ func relatedCodeRefs(set *cognition.Set, objectRef string) []string {
 }
 
 func receiptPath(root, batchID string) string {
-	return filepath.Join(root, ".aoci", "drafts", "database-cognition", "candidate-"+batchID+".json")
+	return filepath.Join(assetroot.Root(root), ".aoci", "drafts", "database-cognition", "candidate-"+batchID+".json")
 }
 
 func encodeTargets(targets []ReceiptTarget, includeCandidate bool) string {
