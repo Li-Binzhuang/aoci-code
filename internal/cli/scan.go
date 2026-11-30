@@ -36,21 +36,31 @@ func init() {
 		Use:   "scan",
 		Short: cliMessage("cli.short.scan"),
 		Long:  scanLongHelp(),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		Args: func(_ *cobra.Command, args []string) error {
+			if len(args) != 0 {
+				return &ExitError{Code: ExitInvalid, Msg: cliMessage("scan.unexpected_arguments")}
+			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			start := time.Now()
 
 			root, err := config.FindRepoRoot(".", flagRepo)
 			if err != nil {
 				return &ExitError{Code: ExitConfig, Msg: err.Error()}
 			}
-			cfg, err := config.Load(root)
-			if err != nil {
-				return &ExitError{Code: ExitConfig, Msg: err.Error()}
-			}
+			loadConfig := config.Load
 			if dryRun {
 				// A dry run is documented to write nothing: the fingerprint
 				// cache may answer, never save.
+				cacheWrites := baseline.FingerprintCacheWritesEnabled()
 				baseline.SetFingerprintCacheWrites(false)
+				defer baseline.SetFingerprintCacheWrites(cacheWrites)
+				loadConfig = config.LoadReadOnly
+			}
+			cfg, err := loadConfig(root)
+			if err != nil {
+				return &ExitError{Code: ExitConfig, Msg: err.Error()}
 			}
 			if !dryRun {
 				volumeLayout, layoutErr := activeVolumeLayout(root, cfg.IndexPath)

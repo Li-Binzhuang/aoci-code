@@ -52,6 +52,8 @@ type TplData struct {
 	SQuotaDefaultCompact       string
 	CodexCompactCommand        string // POSIX shell command, arguments safely quoted
 	CodexCompactCommandWindows string // PowerShell 5 command, arguments safely quoted
+	BinPathShell               string // BinPath as one POSIX shell word
+	RepoRootShell              string // RepoRoot as one POSIX shell word
 }
 
 // toSlash converts backslashes to forward slashes uniformly (TOML/JSON escape safety plus the protocol's forward-slash convention)
@@ -89,6 +91,11 @@ func NewTplData(root string) TplData {
 		SQuotaDefaultCompact:       machinecontract.NumericText().SQuotaDefaultCompact,
 		CodexCompactCommand:        posixCommand,
 		CodexCompactCommandWindows: windowsCommand,
+		// A path inside shell double quotes still expands $, backticks and
+		// a quote (audit G8-01); the hook takes the same single-quoted words
+		// as the Codex compact command.
+		BinPathShell:  quotePOSIXShellArgument(binSlash),
+		RepoRootShell: quotePOSIXShellArgument(rootSlash),
 	}
 }
 
@@ -120,35 +127,48 @@ func renderLocaleTemplate(name string, id textassets.ID, data TplData) (string, 
 // BackupThenWrite backs up (when the file exists, as file.backup.timestamp.content digest) and then writes atomically.
 // The content digest makes sure a retry in the same second does not overwrite the only original backup with a newer preimage.
 func BackupThenWrite(path string, data []byte) error {
-	if err := backupCurrent(path); err != nil {
-		return err
+	_, err := backupToDirThenWrite(path, filepath.Dir(path), data)
+	return err
+}
+
+func backupToDirThenWrite(path, backupDir string, data []byte) (string, error) {
+	bak, err := backupCurrentToDir(path, backupDir)
+	if err != nil {
+		return "", err
 	}
-	return afs.AtomicWrite(path, data)
+	if err := afs.AtomicWrite(path, data); err != nil {
+		return "", err
+	}
+	return bak, nil
 }
 
 // BackupThenWriteCAS keeps the immediate backup and verifies the planned preimage right at the final replacement boundary.
 func BackupThenWriteCAS(path string, data []byte, expectedSHA256 string) error {
-	if err := backupCurrent(path); err != nil {
+	if _, err := backupCurrentToDir(path, filepath.Dir(path)); err != nil {
 		return err
 	}
 	return afs.AtomicWriteCAS(path, data, expectedSHA256)
 }
 
-func backupCurrent(path string) error {
+func backupCurrentToDir(path, backupDir string) (string, error) {
+	bak := ""
 	if old, err := os.ReadFile(path); err == nil {
+		if err := os.MkdirAll(backupDir, 0o755); err != nil {
+			return "", errors.New(hookMessage("hook.backup_error", path, err))
+		}
 		digest := sha256.Sum256(old)
-		bak := path + ".backup." + time.Now().Format("20060102_150405") +
-			"." + hex.EncodeToString(digest[:])
-		// Host configurations may include credentials for unrelated servers.
-		// Backups are private even when the original configuration is public.
+		bak = filepath.Join(backupDir, filepath.Base(path)+".backup."+time.Now().Format("20060102_150405")+
+			"."+hex.EncodeToString(digest[:]))
+		// Host configurations and overwritten project instructions may include
+		// sensitive local details. Backups are private even when the original is public.
 		if err := afs.AtomicWriteMode(bak, old, 0o600); err != nil {
-			return errors.New(hookMessage("hook.backup_error", path, err))
+			return "", errors.New(hookMessage("hook.backup_error", path, err))
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-		return err
+		return "", err
 	}
-	return nil
+	return bak, nil
 }
 
 // agentsBlockMarkers are the boundaries of the AGENTS.md marker block
@@ -171,13 +191,50 @@ func loadAgentsTemplate() (string, error) {
 	return value, nil
 }
 
+// agentsBackupRelDir is the repository-relative directory holding private
+// AGENTS.md preimages created before rewriting an existing AGENTS.md.
+const agentsBackupRelDir = ".aoci/backups"
+
+// ValidateAgentsBackupDir checks without writing that .aoci and .aoci/backups
+// (when present) are real directories inside root rather than symbolic links
+// or non-directory entries, returning a localized refusal otherwise.
+func ValidateAgentsBackupDir(root string) error {
+	if err := afs.CheckDirInRoot(root, agentsBackupRelDir); err != nil {
+		if bad := afs.UnsafeDirPathSegment(err); bad != "" {
+			return errors.New(hookMessage("hook.agents_backup_dir_unsafe", bad))
+		}
+		return errors.New(hookMessage("hook.backup_error", filepath.Join(root, "AGENTS.md"), err))
+	}
+	return nil
+}
+
+func ensureAgentsBackupDir(root string) (string, error) {
+	dir, err := afs.EnsureDirInRoot(root, agentsBackupRelDir, 0o755)
+	if err != nil {
+		if bad := afs.UnsafeDirPathSegment(err); bad != "" {
+			return "", errors.New(hookMessage("hook.agents_backup_dir_unsafe", bad))
+		}
+		return "", errors.New(hookMessage("hook.backup_error", filepath.Join(root, "AGENTS.md"), err))
+	}
+	return dir, nil
+}
+
 // EnsureAgentsBlock writes or replaces the aoci marker block in the repository root AGENTS.md.
 // An existing block is replaced as a whole and the content outside the block keeps every byte; without a block it is appended at the end; a missing file is created.
 // It returns an explanation of the action.
 func EnsureAgentsBlock(root string) (string, error) {
+	msg, _, err := EnsureAgentsBlockWithBackup(root)
+	return msg, err
+}
+
+// EnsureAgentsBlockWithBackup behaves like EnsureAgentsBlock and additionally
+// returns the repository-relative path (under .aoci/backups/) of the backup
+// file created when an existing AGENTS.md was rewritten (or empty string when
+// AGENTS.md was created or left untouched).
+func EnsureAgentsBlockWithBackup(root string) (string, string, error) {
 	agentsTemplate, err := loadAgentsTemplate()
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 
 	block, err := RenderTemplate(
@@ -186,7 +243,7 @@ func EnsureAgentsBlock(root string) (string, error) {
 		NewTplData(root),
 	)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	block = strings.TrimRight(block, "\n")
 	path := filepath.Join(root, "AGENTS.md")
@@ -194,13 +251,13 @@ func EnsureAgentsBlock(root string) (string, error) {
 	data, rerr := os.ReadFile(path)
 	if rerr != nil {
 		if !os.IsNotExist(rerr) {
-			return "", rerr
+			return "", "", rerr
 		}
-		// Create
-		if err := BackupThenWrite(path, []byte(block+"\n")); err != nil {
-			return "", err
+		// Create: no existing AGENTS.md, so no backup is written.
+		if err := afs.AtomicWrite(path, []byte(block+"\n")); err != nil {
+			return "", "", err
 		}
-		return hookMessage("hook.agents_created"), nil
+		return hookMessage("hook.agents_created"), "", nil
 	}
 
 	text := string(data)
@@ -210,12 +267,20 @@ func EnsureAgentsBlock(root string) (string, error) {
 		// Replace the whole block (the outside is kept as it is)
 		newText := text[:bi] + block + text[ei+len(agentsEnd):]
 		if newText == text {
-			return hookMessage("hook.agents_current"), nil
+			return hookMessage("hook.agents_current"), "", nil
 		}
-		if err := BackupThenWrite(path, []byte(newText)); err != nil {
-			return "", err
+		// Verify and create .aoci/backups inside root before writing any backup
+		// or modifying AGENTS.md so symlinks/non-directories fail closed cleanly.
+		backupDir, err := ensureAgentsBackupDir(root)
+		if err != nil {
+			return "", "", err
 		}
-		return hookMessage("hook.agents_updated"), nil
+		bak, err := backupToDirThenWrite(path, backupDir, []byte(newText))
+		if err != nil {
+			return "", "", err
+		}
+		backupRel := agentsBackupRelDir + "/" + filepath.Base(bak)
+		return hookMessage("hook.agents_updated", backupRel), backupRel, nil
 	}
 	// Append at the end
 	sep := "\n"
@@ -224,10 +289,16 @@ func EnsureAgentsBlock(root string) (string, error) {
 	} else if !strings.HasSuffix(text, "\n\n") {
 		sep = "\n"
 	}
-	if err := BackupThenWrite(path, []byte(text+sep+block+"\n")); err != nil {
-		return "", err
+	backupDir, err := ensureAgentsBackupDir(root)
+	if err != nil {
+		return "", "", err
 	}
-	return hookMessage("hook.agents_appended"), nil
+	bak, err := backupToDirThenWrite(path, backupDir, []byte(text+sep+block+"\n"))
+	if err != nil {
+		return "", "", err
+	}
+	backupRel := agentsBackupRelDir + "/" + filepath.Base(bak)
+	return hookMessage("hook.agents_appended", backupRel), backupRel, nil
 }
 
 // Detect detects the agent environments already present on this machine/repository (file existence only, no network)
@@ -254,6 +325,11 @@ func Detect(root string) []string {
 		(home != "" && dirExists(filepath.Join(home, ".qoder"))) {
 		found = append(found, "qoder")
 	}
+	// pi: project .pi/ or the user-level ~/.pi/agent/
+	if dirExists(filepath.Join(root, ".pi")) ||
+		(home != "" && dirExists(filepath.Join(home, ".pi", "agent"))) {
+		found = append(found, "pi")
+	}
 	// opencode: a project-level root configuration or a nested configuration in the flesh; a lone .opencode directory may hold only
 	// skills/commands, which does not prove an MCP configuration environment and must not be reported as one.
 	if fileExists(filepath.Join(root, "opencode.json")) ||
@@ -273,6 +349,9 @@ func Detect(root string) []string {
 // cursor: prints a reference configuration fragment (an honest placeholder, no file written).
 // It returns a multi-line user-facing result explanation.
 func Install(root, agent string, withHooks bool) (string, error) {
+	if link := FirstLinkedTarget(root, agent, withHooks); link != "" {
+		return "", MCPPathSymlinkError(link)
+	}
 	switch agent {
 	case "claude":
 		var b strings.Builder
@@ -298,6 +377,15 @@ func Install(root, agent string, withHooks bool) (string, error) {
 			return "", err
 		}
 		return msg + "\n" + hookMessage("hook.qoder_shares_mcp_json"), nil
+	case "pi":
+		// Pi reads project servers from .pi/mcp.json after the project is
+		// trusted, and the repository-root AGENTS.md on its own. Its hooks are
+		// TypeScript extensions, which AOCI does not install.
+		msg, err := InstallPiMCP(root)
+		if err != nil {
+			return "", err
+		}
+		return msg + "\n" + hookMessage("hook.pi_trust_note"), nil
 	case "codex":
 		var b strings.Builder
 		// The conflict precheck must finish before the MCP write, so a conflict between the user's own compaction policy

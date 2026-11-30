@@ -71,6 +71,31 @@ func TestPathIgnoredByGitUsesUnquotedPatternFields(t *testing.T) {
 	}
 }
 
+func TestPathIgnoredByGitTreatsMagicPrefixAsFilename(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("colon is unavailable in Windows file names")
+	}
+	root := t.TempDir()
+	gitCommand(t, root, "init", "-q")
+	mustWrite(t, root, ".gitignore", "*.data.js\n!:(literal)keep.data.js\n")
+	const hidden = ":(literal)future.data.js"
+	const visible = ":(literal)keep.data.js"
+	for _, path := range []string{hidden, visible} {
+		t.Run(path, func(t *testing.T) {
+			check := func() {
+				ignored, rule := PathIgnoredByGit(root, path)
+				if path == hidden && (!ignored || rule != ".gitignore:1:*.data.js") ||
+					path == visible && (ignored || rule != "") {
+					t.Errorf("unexpected ignore result for %s: ignored=%t rule=%q", path, ignored, rule)
+				}
+			}
+			check()
+			mustWrite(t, root, path, "fixture\n")
+			check()
+		})
+	}
+}
+
 func TestPathIgnoredByGitWithoutGitFacts(t *testing.T) {
 	if ignored, rule := PathIgnoredByGit(t.TempDir(), "aoci.txt"); ignored || rule != "" {
 		t.Fatalf("a non-Git directory must not accuse an ignore rule: %t %q", ignored, rule)
@@ -116,5 +141,21 @@ func TestEscapeControlChars(t *testing.T) {
 		if got := EscapeControlChars(in); got != want {
 			t.Errorf("EscapeControlChars(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// A root without its own .git is judged by no enclosing repository's rules:
+// scan does not filter it by them either (audit G4-17).
+func TestPathIgnoredByGitIgnoresAnEnclosingRepository(t *testing.T) {
+	outer := t.TempDir()
+	gitCommand(t, outer, "init", "-q")
+	mustWrite(t, outer, ".gitignore", "*.txt\n")
+	inner := filepath.Join(outer, "project")
+	mustWrite(t, inner, "notes.txt", "fixture\n")
+	if ignored, rule := PathIgnoredByGit(inner, "notes.txt"); ignored {
+		t.Fatalf("an enclosing repository's rule applied to a non-Git root: %s", rule)
+	}
+	if ignored, _ := PathIgnoredByGit(outer, "project/notes.txt"); !ignored {
+		t.Fatal("fixture: the outer repository does ignore the file")
 	}
 }

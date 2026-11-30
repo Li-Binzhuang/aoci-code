@@ -287,9 +287,11 @@ kind. A `remove-*.json` receipt closes through `aoci_remove_entry` for the same
 object: when the Volume has moved past the receipt and the object is absent,
 the receipt completes as superseded and nothing else is written; when the
 object is still present with the text the receipt recorded, the stale receipt
-is discarded and the removal is re-planned from the current Volume; a Legacy
-index closes its receipt the same way through `aoci_remove_entry` or
-`aoci remove-entry`. When the Entry came back after a completed removal or
+is discarded and the removal is re-planned from the current Volume. On a
+Legacy index, which is read-only since 0.2.0, `aoci_remove_entry` and
+`aoci remove-entry` refuse the removal and clean up only a receipt already
+marked completed; any other Legacy receipt is closed by the manual step below.
+When the Entry came back after a completed removal or
 with different text, the call is refused with `recovery_entry_reappeared`,
 because the decision the receipt carried no longer describes that Entry:
 inspect the receipt, and move it out of `.aoci/transactions` by hand so the
@@ -467,6 +469,19 @@ raising it, and keep `maintain_transport_budget_bytes` at its default of 24 KiB:
 a Maintain response is subject to the same cap, and an update batch of long
 existing Entries is the response most likely to reach it.
 
+## Windows: governed writes fail on a ReFS volume
+
+AOCI replaces formal assets and the Baseline atomically, which on Windows uses
+`ReplaceFileW`. ReFS (including a Dev Drive) refuses that call with "Access is
+denied" where NTFS performs it, so `aoci_update_entry`, `scope acknowledge`,
+and every other governed write stop with
+`atomic_exchange_unsupported_filesystem[ReFS]` (before v0.2.0-rc4 the message
+read `ReplaceFileW失败: Access is denied`). Nothing is written when it stops.
+
+Keep the repository, or a worktree of it, on an NTFS volume and run AOCI
+there. The formal assets and `.aoci/baseline.json` are ordinary tracked files,
+so a ReFS checkout receives them through Git like any other change.
+
 ## Windows host cannot start MCP
 
 Use an absolute `.exe` path and explicit `--repo` path. Avoid PowerShell 5 text pipelines for signed or non-ASCII JSON. See [`windows-host-agent.en.md`](windows-host-agent.en.md) (English) or the Chinese original [`windows-host-agent.md`](windows-host-agent.md).
@@ -475,8 +490,9 @@ Use an absolute `.exe` path and explicit `--repo` path. Avoid PowerShell 5 text 
 
 Follow the current Guide. For Cognition Volumes, call ordinary no-argument
 `aoci_maintain`, author every candidate in the complete current machine-issued
-batch, submit that batch through `aoci_update_entry`, and finish with Verify,
-Check, and Guide. Do not infer recovery solely from old logs or documentation;
+batch, submit that batch through `aoci_update_entry`, and continue until a
+batch reports remaining=0; its `terminal_proof` is the closing verdict. Do
+not infer recovery solely from old logs or documentation;
 the Guide is bound to current repository evidence.
 
 `status --deep` reads Legacy repositories only; `index score` reads both

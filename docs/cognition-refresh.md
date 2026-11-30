@@ -19,6 +19,16 @@ and returns the complete requested scope whenever AOCI can form a coherent
 snapshot. A matching receipt, a below-threshold count, or no pending reason
 does not suppress that body.
 
+An opted-in `check_only` with `cognition_state_version: cognition-state/v2`
+reports the same proof in its assessment, `host_delivery_status`, and v2
+projection. It reuses the current delivery and Attestation result for that
+Host session and scope while the scope identity and Baseline still match.
+Dirty or Stale governance can retain confirmed delivery and a strict verdict
+while making current cognition unreliable. A declared compaction, another
+Host connection, or an MCP restart leaves the checkpoint without the prior
+proof. The check sends no body, consumes no generation, and leaves the
+session's stored receipt intact.
+
 If the repository has semantic drift, finish the nearest stable work unit and
 run the normal formatting, lint, and tests first. Then run `aoci_maintain` once,
 resolve `repair_required`, classify any `stopped` attempt from its formal-write
@@ -92,13 +102,19 @@ newly delivered body. After that fresh complete transport, a partial or failed
 Attestation still consumes the generation and permits the existing source-bound
 continuation without an automatic second Overview.
 
+Proof and the incremental anchor from before compaction are withdrawn for the
+declaring Host. A fresh complete delivery and its passing Attestation restore
+reliability. After a consumed capacity stop or partial or failed Attestation,
+the matching check-only reply directs the Host to continue from source and
+tests.
+
 `check_only` is the inexpensive probe: it always returns compact JSON. Calling
 without `check_only` asks AOCI to deliver the complete selected scope. The
 AI Agent decides when it needs that view except after known Host compaction,
 where the ordinary complete Overview is mandatory.
 
 In the Volumes v1 layout, `aoci_overview` also accepts `project`,
-`code`, and `database` scopes. Scope selection changes delivery identity, not
+`meta`, `code`, and `database` scopes. Scope selection changes delivery identity, not
 the three-reason refresh model. Receipt v2 uses scope identity for partial
 reliability and reports composite identity separately; only a complete `all`
 delivery can establish full repository cognition.
@@ -133,8 +149,9 @@ partial or failed Attestation records an uncertain receipt and disables a
 full-system claim, but it does not automatically request another Overview in
 the same generation. Repeated
 ordinary calls still return the complete requested scope; repeated check_only
-calls stay compact. The server keeps only small session state and never caches
-the complete index text.
+calls stay compact. The refresh state itself is small; the Overview delivery
+store keeps each delivered body in bounded process memory for its Chunk and
+proof calls, never writes it to disk, and drops it on expiry or eviction.
 
 For the legacy host assessment, `model_cognition_state=invalid` implies
 context compaction only when it accompanies a previously reliable complete
@@ -338,5 +355,9 @@ cognition.
 A probe pass is also what makes an incremental Overview eligible: a Host
 that holds the last attested body and passes the probe over the current
 identity can ask with `delta_since` for only the objects changed since that
-body. See
+body. If only the Baseline changes and governance stays aligned, an empty
+delta can carry the existing incremental anchor forward. It sends no body or
+new Attestation and leaves the checkpoint's Baseline binding as it was. The
+v2 checkpoint withholds reliability until a proof matches the current
+Baseline. See
 [`overview-delivery.md`](overview-delivery.md).

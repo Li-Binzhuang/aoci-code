@@ -17,7 +17,8 @@ init→漂移→重对齐全程；repo-c 只到 aligned，不注入漂移，它�
                  模板表FRAS→v2 ALTER 漂移→重对齐 (含 inventory 离线语义) (repo-b)
                  默认 mysql:8.4; --mysql-image mysql:5.7 跑同一套断言, 夹具里
                  两条 8.0 专有语句在内存里映射成 5.7 形态 (MYSQL57_FIXTURE_REWRITES)
-    governance   Curation 探针(空/超限/二进制)不得成为普通候选     (repo-a)
+    governance   Curation 探针(空/超限/二进制)不得成为普通候选，
+                 先接受 SQLite Evidence 再建 Code 与 Database 索引 (repo-a)
     scale        453 对象的多批滚动 + 关系闭包三模式(无关系/分层DAG/
                  大强连通簇); 团队批量显式抬到线上上限 200 后跑，
                  同一套件另行验证机器默认批量 20 装得进宿主窗口   (repo-c)
@@ -38,7 +39,7 @@ Usage:
 Env:  AOCI_REPO / AOCI_BIN / AOCI_OPENCODE 覆盖仓库、二进制与 opencode 路径。
 Results: scripts/blackbox/results/<run>.json + artifacts/（gitignored）。
 """
-import argparse, atexit, base64, hashlib, json, os, re, shutil, socket, subprocess, sys, tempfile, time, traceback
+import argparse, atexit, base64, hashlib, json, os, re, shutil, socket, sqlite3, subprocess, sys, tempfile, time, traceback
 
 # The suites print fixture output that may carry Chinese text; on a Windows
 # runner the console codec is cp1252, so print the report as UTF-8 regardless.
@@ -113,7 +114,7 @@ class Report:
         counts = {}
         for r in self.records:
             counts[r["status"]] = counts.get(r["status"], 0) + 1
-        with open(path, "w") as f:
+        with open(path, "w", encoding="utf-8") as f:
             json.dump({"meta": self.meta, "totals": counts, "records": self.records}, f,
                       ensure_ascii=False, indent=1)
         return path, counts
@@ -454,7 +455,17 @@ def suite_bringup(rep, work):
         rep.rec(g, f"repo-{key}.init-en", "PASS" if rec_ok else "FAIL", (out + errs)[:150] if not rec_ok else "")
         rc, _, out, errs = cli(fx, "init", "--agent", "opencode")
         oc = os.path.join(fx, "opencode.json")
-        ok = rc == 0 and os.path.exists(oc) and BIN in open(oc, encoding="utf-8").read() and fx in open(oc, encoding="utf-8").read()
+        ok = False
+        if rc == 0:
+            try:
+                with open(oc, encoding="utf-8") as config_file:
+                    command = json.load(config_file)["mcp"]["aoci"]["command"]
+                ok = (isinstance(command, list) and len(command) == 4
+                      and command[1] == "--repo" and command[3] == "mcp"
+                      and isinstance(command[0], str) and isinstance(command[2], str)
+                      and os.path.samefile(command[0], BIN) and os.path.samefile(command[2], fx))
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
         rep.rec(g, f"repo-{key}.init-agent-opencode", "PASS" if ok else "FAIL")
         rc, _, out, errs = cli(fx, "scan")
         ok = rc == 0 and os.path.exists(os.path.join(fx, ".aoci", "baseline.json"))
@@ -829,7 +840,9 @@ def machine_view(obj, root):
     if isinstance(obj, list):
         return [machine_view(v, root) for v in obj]
     if isinstance(obj, str):
-        return TIMESTAMP_RUN.sub("<ts>", HEX_RUN.sub("<hex>", obj.replace(root, "<root>")))
+        # Guide commands use forward slashes even when the fixture path does not.
+        value = obj.replace(root, "<root>").replace(root.replace(os.sep, "/"), "<root>")
+        return TIMESTAMP_RUN.sub("<ts>", HEX_RUN.sub("<hex>", value))
     return obj
 
 
@@ -861,7 +874,7 @@ def without_command_spans(text):
 # sentence to EN_RUN and was flagged as a leak on developer machines while CI
 # runners, which detect none, passed. A fragment made only of host names is
 # runtime data, not a sentence.
-HOST_NAMES = {"claude", "codex", "cursor", "opencode", "qoder", "windsurf"}
+HOST_NAMES = {"claude", "codex", "cursor", "opencode", "qoder", "pi", "windsurf"}
 
 
 def en_sentence_fragments(text, machine_blob):
@@ -1112,7 +1125,7 @@ def suite_incremental(rep, work):
         return
     # a) 语义修改 → 单候选 update → 重对齐
     tgt = os.path.join(fx, "src", "utils", "time.ts")
-    with open(tgt, "a") as f:
+    with open(tgt, "a", encoding="utf-8") as f:
         f.write("\n// incremental probe: clarify timezone contract\n")
     s = Session(fx)
     m, t, _ = maintain(s)
@@ -1127,7 +1140,7 @@ def suite_incremental(rep, work):
     al, _ = aligned(fx)
     rep.rec(g, "modify-one-file", "PASS" if one and al else "FAIL", f"cands={len(c)}")
     # b) 新增文件 → create 候选
-    with open(os.path.join(fx, "src", "utils", "clock_format.ts"), "w") as f:
+    with open(os.path.join(fx, "src", "utils", "clock_format.ts"), "w", encoding="utf-8") as f:
         f.write("export function formatClock(ms: number): string {\n"
                 "  const s = Math.floor(ms / 1000);\n"
                 "  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;\n}\n")
@@ -1217,23 +1230,46 @@ def suite_database(rep, work, image, run_id, keep_box=False):
         blob = json.dumps(v) if v else out
         n_tables = blob.count("database://")
         rep.rec(g, "cognition-status-tables", "PASS" if n_tables >= 5 else "FAIL", f"tables~{n_tables}")
-        # 模板授权 5 张表 FRAS
+        # 模板授权 5 张表 FRAS（默认 24 KiB 传输预算下按批推进，每轮回包不超过预算且拒绝重复投递）
         s = Session(fx)
-        m, t, _ = maintain(s)
-        dbc = [c for c in (m.get("candidates") or []) if c.get("domain") == "database"
-               or str(c.get("object_ref", "")).startswith("database://")]
-        rep.rec(g, "db-candidates", "PASS" if len(dbc) == 5 else "FAIL", f"got={len(dbc)}")
+        authored_refs = []
+        seen_refs = set()
+        dup_refs = []
+        max_maintain_bytes = 0
+        rounds = 0
         st = ""
-        if dbc:
+        while rounds < 10:
+            m, t, _ = maintain(s)
+            max_maintain_bytes = max(max_maintain_bytes, len(t.encode("utf-8")))
+            dbc = [c for c in (m.get("candidates") or []) if c.get("domain") == "database"
+                   or str(c.get("object_ref", "")).startswith("database://")]
+            if not dbc:
+                break
+            rounds += 1
             bid = dbc[0].get("batch_id") or m.get("database_plan", {}).get("batch_id")
             entries = []
             for c in dbc:
-                table = str(c.get("object_ref", "")).rsplit("/", 1)[-1] or "table"
-                entries.append({"object_ref": c["object_ref"], "candidate_id": c["candidate_id"],
+                ref = c["object_ref"]
+                authored_refs.append(ref)
+                if ref in seen_refs:
+                    dup_refs.append(ref)
+                seen_refs.add(ref)
+                table = str(ref).rsplit("/", 1)[-1] or "table"
+                entries.append({"object_ref": ref, "candidate_id": c["candidate_id"],
                                 "new_entry": table_entry(table)})
+            if dup_refs:
+                break
             tw, _ = text_of(s.call("aoci_update_entry", {"batch_id": bid, "entries": entries}, timeout=300))
             st = jload(tw).get("status")
+            if st != "applied":
+                break
         s.close()
+        ok_db_cands = (not dup_refs and len(authored_refs) == 5 and len(seen_refs) == 5
+                       and max_maintain_bytes <= 24576)
+        rep.rec(g, "db-candidates",
+                "PASS" if ok_db_cands else "FAIL",
+                f"total={len(authored_refs)} unique={len(seen_refs)} rounds={rounds} peak={max_maintain_bytes}"
+                + (f" dups={dup_refs}" if dup_refs else ""))
         al, _ = aligned(fx)
         rep.rec(g, "template-table-fras", "PASS" if st == "applied" and al else "FAIL", f"status={st}")
         # current 表条目不进 Maintain 传输: 每个 current Item 携带完整条目文本与
@@ -1289,23 +1325,43 @@ def suite_database(rep, work, image, run_id, keep_box=False):
                                    "--snapshot-sha", new_sha, expect_ok=False)
         rep.rec(g, "accept-new-snapshot", "PASS" if rc == 0 else "FAIL", (out + errs)[:120] if rc else "")
         s = Session(fx)
-        m, t, _ = maintain(s)
-        dbc = [c for c in (m.get("candidates") or []) if str(c.get("object_ref", "")).startswith("database://")]
-        want = len(dbc) == 3
+        reauthored_refs = []
+        reauthor_seen = set()
+        reauthor_dups = []
+        reauthor_peak = 0
+        reauthor_rounds = 0
         st = ""
-        if dbc:
+        while reauthor_rounds < 10:
+            m, t, _ = maintain(s)
+            reauthor_peak = max(reauthor_peak, len(t.encode("utf-8")))
+            dbc = [c for c in (m.get("candidates") or []) if str(c.get("object_ref", "")).startswith("database://")]
+            if not dbc:
+                break
+            reauthor_rounds += 1
             bid = dbc[0].get("batch_id")
             entries = []
             for c in dbc:
-                table = str(c.get("object_ref", "")).rsplit("/", 1)[-1]
-                entries.append({"object_ref": c["object_ref"], "candidate_id": c["candidate_id"],
+                ref = c["object_ref"]
+                reauthored_refs.append(ref)
+                if ref in reauthor_seen:
+                    reauthor_dups.append(ref)
+                reauthor_seen.add(ref)
+                table = str(ref).rsplit("/", 1)[-1]
+                entries.append({"object_ref": ref, "candidate_id": c["candidate_id"],
                                 "new_entry": table_entry(table)})
+            if reauthor_dups:
+                break
             tw, _ = text_of(s.call("aoci_update_entry", {"batch_id": bid, "entries": entries}, timeout=300))
             st = jload(tw).get("status")
+            if st != "applied":
+                break
         s.close()
+        want = (not reauthor_dups and len(reauthored_refs) == 3 and len(reauthor_seen) == 3
+                and reauthor_peak <= 24576)
         al, _ = aligned(fx)
         rep.rec(g, "post-alter-reauthor", "PASS" if want and st == "applied" and al else "FAIL",
-                f"cands={len(dbc)} status={st} aligned={al}")
+                f"total={len(reauthored_refs)} unique={len(reauthor_seen)} rounds={reauthor_rounds} peak={reauthor_peak} status={st} aligned={al}"
+                + (f" dups={reauthor_dups}" if reauthor_dups else ""))
         if keep_box:
             return fx, box
         return None, None
@@ -1339,7 +1395,9 @@ def published_fixture_drift():
     drift = []
     for rel in ("README.md", "README.zh-CN.md", os.path.join("scripts", "blackbox", "README.md")):
         try:
-            with open(os.path.join(REPO, rel), encoding="utf-8") as handle:
+            # The fixture list describes this suite: read the checkout holding
+            # it, never an AOCI_REPO target (G7-09).
+            with open(os.path.join(os.path.dirname(os.path.dirname(_HERE)), rel), encoding="utf-8") as handle:
                 text = handle.read()
         except OSError as err:
             drift.append(f"{rel}: unreadable ({err})")
@@ -1573,7 +1631,7 @@ def suite_governance(rep, work):
     open(cs, "w", encoding="utf-8").write('{"version":"managed-scope-candidate-set/v1","entries":[],"dispositions":[]}')
     rc, v, out, _ = cli(fx, "scope", "preview", "--candidate-file", cs, expect_ok=False)
     pv = os.path.join(work, "gov-pv.json")
-    open(pv, "w").write(out)
+    open(pv, "w", encoding="utf-8").write(out)
     rc, v, out, _ = cli(fx, "scope", "apply", "--preview-file", pv, expect_ok=False)
     # 两件事都要成立: Apply 仍被拒, 且原因仍然看得见。理由字符串本身不是判据 ——
     # 覆盖缩减现在路由给独立审批(它本就该有审批人), 于是 Apply 说的是"需要真人",
@@ -1604,6 +1662,162 @@ def suite_governance(rep, work):
     rc, v, out, _ = cli(fx2, "scope", "budget", expect_ok=False)
     rep.rec(g, "budget-visible", "PASS" if rc == 0 else "FAIL")
     suite_governance_stale_source(rep, work)
+    suite_governance_database_before_code(rep, work)
+
+
+def suite_governance_database_before_code(rep, work):
+    name = "accepted-sqlite-evidence-before-code-reaches-aligned"
+    fx = deploy("a", work, "gov-database-before-code")
+    init_and_scan(fx, batch_entries=2)
+    db_path = os.path.join(work, "governance-evidence.db")
+    with sqlite3.connect(db_path) as connection:
+        connection.execute("CREATE TABLE customers (id INTEGER PRIMARY KEY, email TEXT NOT NULL)")
+    connection.close()
+    session = None
+    try:
+        def command(*args, expect_ok=True, repository=fx):
+            rc, value, out, errs = cli(repository, *args, expect_ok=expect_ok)
+            if expect_ok:
+                assert rc == 0, (args, out[:300], errs[:300])
+            return rc, value
+
+        def next_step(want):
+            _, guide = command("index", "agent", "guide", "--agent", "codex")
+            _, verify = command("verify", expect_ok=False)
+            _, check = command("check", expect_ok=False)
+            steps = [guide.get("next_action"), (verify.get("governance") or {}).get("next_required_action"),
+                     check.get("next_action"), (check.get("governance") or {}).get("next_required_action")]
+            assert steps == [want] * 4, (want, steps)
+
+        def update_code(batch):
+            candidates = batch.get("candidates") or []
+            assert candidates and all(c.get("domain") == "code" for c in candidates), batch.get("next_action")
+            text, err = text_of(session.call("aoci_update_entry", {
+                "code_batch_id": batch["code_plan"]["batch_id"],
+                "entries": [{"path": c["path"], "candidate_id": c["candidate_id"],
+                             "new_entry": template_entry(c["path"])} for c in candidates],
+            }))
+            applied = jload(text)
+            assert not err and applied.get("status") == "applied", text[:350]
+            return applied
+
+        maintain_action = "call_no_argument_aoci_maintain_for_current_machine_batch"
+        source_add = ("database", "source", "add", "--source-id", "local", "--engine", "sqlite", "--path", db_path)
+        command(*source_add, "--disabled")
+        _, disabled_guide = command("index", "agent", "guide", "--agent", "codex")
+        assert disabled_guide.get("stage") == "authoring_required" and disabled_guide.get("next_action") == maintain_action
+        rc, disabled = command("database", "cognition", "bootstrap", expect_ok=False)
+        assert rc != 0 and (disabled.get("details") or {}).get("cause_code") == "database_bootstrap_not_required", disabled
+        session = Session(fx)
+        disabled_text, err = text_of(session.call("aoci_maintain", {"scope": "database"}))
+        assert not err and jload(disabled_text).get("aligned"), disabled_text[:350]
+
+        command(*source_add, "--replace")
+        backup_add = ("database", "source", "add", "--source-id", "backup", "--engine", "sqlite", "--path", db_path)
+        command(*backup_add)
+        no_evidence, _, err = maintain(session)
+        assert not err and no_evidence.get("next_action") == "snapshot_or_repair_evidence", no_evidence.get("next_action")
+        next_step("snapshot_or_repair_evidence")
+        _, snapshot = command("database", "snapshot", "--source", "local")
+        accept = ("database", "baseline", "accept", "--source", "local", "--snapshot-sha", snapshot["source_snapshot_sha256"])
+        _, partial = command(*accept)
+        deferred = partial.get("database_bootstrap_deferred") or {}
+        assert deferred.get("safe_next_action") == "snapshot_or_repair_evidence" and deferred.get("evidence_sources") == ["backup"], deferred
+        next_step("snapshot_or_repair_evidence")
+        command(*backup_add, "--replace", "--disabled")
+        _, accepted = command(*accept)
+        rc, too_early = command("database", "cognition", "bootstrap", expect_ok=False)
+        diagnostic = too_early.get("details") or {}
+        assert rc != 0 and diagnostic.get("cause_code") == "database_bootstrap_code_governance_not_ready", too_early
+        code, _, err = maintain(session)
+        assert not err and code.get("status") == "repair_required" and code.get("candidates"), (
+            "Maintain must offer Code while Bootstrap directs back to Maintain", code.get("status"), code.get("next_action"))
+        assert (accepted.get("database_bootstrap_deferred") or {}).get("safe_next_action") == maintain_action, accepted
+        next_step(maintain_action)
+        scoped_text, err = text_of(session.call("aoci_maintain", {"scope": "code"}))
+        assert not err and jload(scoped_text).get("candidates"), scoped_text[:350]
+        db_only_text, err = text_of(session.call("aoci_maintain", {"scope": "database"}))
+        db_only = jload(db_only_text)
+        assert not err and not db_only.get("aligned") and db_only.get("next_action") == maintain_action, db_only_text[:350]
+        _, db_status = command("database", "cognition", "status")
+        assert db_status.get("next_action") == maintain_action and db_status.get("evidence_table_count") == 1, db_status
+
+        tested_sibling = False
+        for _ in range(30):
+            siblings = [s for s in code["code_plan"].get("siblings", []) if s["state"] != "applied"]
+            applied = update_code(code)
+            if siblings and not tested_sibling:
+                assert not applied.get("aligned"), applied
+                next_step(maintain_action)
+                rc, too_early = command("database", "cognition", "bootstrap", expect_ok=False)
+                assert rc != 0 and (too_early.get("details") or {}).get("safe_next_action") == maintain_action
+                tested_sibling = True
+            for sibling in siblings:
+                sibling_text, err = text_of(session.call("aoci_maintain", {"batch_id": sibling["batch_id"]}))
+                assert not err and jload(sibling_text).get("status") == "repair_required", sibling_text[:350]
+                applied = update_code(jload(sibling_text))
+            code, _, err = maintain(session)
+            assert not err, code
+            if code.get("next_action") == "bootstrap_database_cognition":
+                break
+        else:
+            raise AssertionError("Code authoring did not reach Database bootstrap")
+        assert tested_sibling, "fixture needs a parallel wave with partial Code authoring"
+        proof = applied.get("terminal_proof") or {}
+        assert proof.get("guide_next_action") == "bootstrap_database_cognition" and not proof.get("aligned"), proof
+        assert any("database cognition bootstrap" in cmd for cmd in code.get("next_commands", [])), code.get("next_commands")
+        next_step("bootstrap_database_cognition")
+
+        # A newly changed Observe file must be reviewed before Bootstrap.
+        with open(os.path.join(fx, "package-lock.json"), "a", encoding="utf-8") as observed:
+            observed.write("\n")
+        observe, _, err = maintain(session)
+        assert not err and observe.get("next_action") == "review_observed_evidence", observe.get("next_action")
+        next_step("review_observed_evidence")
+        rc, stopped = command("database", "cognition", "bootstrap", expect_ok=False)
+        assert rc != 0 and (stopped.get("details") or {}).get("safe_next_action") == maintain_action, stopped
+        command("scope", "acknowledge", "--reviewed-by", "sqlite-lifecycle-fixture")
+        next_step("bootstrap_database_cognition")
+
+        command("database", "cognition", "bootstrap")
+        rc, present = command("database", "cognition", "bootstrap", expect_ok=False)
+        assert rc != 0 and (present.get("details") or {}).get("cause_code") == "database_bootstrap_not_required", present
+        database, _, err = maintain(session)
+        database_batch = database.get("database_plan") or {}
+        tables = database.get("candidates") or []
+        assert not err and len(tables) == 1 and tables[0].get("domain") == "database", tables
+        _, db_status = command("database", "cognition", "status")
+        assert db_status.get("blocking_source_count") == 0 and any(
+            s.get("source_id") == "backup" and s.get("state") == "source_disabled" for s in db_status.get("sources", [])), db_status
+        next_step(maintain_action)
+        table_text, err = text_of(session.call("aoci_update_entry", {"batch_id": database_batch["batch_id"],
+            "entries": [{"object_ref": tables[0]["object_ref"], "candidate_id": tables[0]["candidate_id"],
+                         "new_entry": table_entry("customers")}]}))
+        assert not err and (jload(table_text).get("terminal_proof") or {}).get("aligned"), table_text[:350]
+        assert aligned(fx)[0], "Verify must finish aligned"
+        next_step("none")
+
+        command(*source_add, "--replace", "--disabled")
+        blocked, _, err = maintain(session)
+        findings = (blocked.get("governance") or {}).get("findings") or []
+        assert not err and blocked.get("status") == "stopped" and any(
+            f.get("code") == "database_source_disabled" and f.get("target") == tables[0]["object_ref"] for f in findings), findings
+        command(*source_add, "--replace")
+        assert aligned(fx)[0], "restoring the bound source must restore alignment"
+
+        unscanned = deploy("a", work, "gov-database-before-scan")
+        command("init", "--locale", "en-US", repository=unscanned)
+        command(*source_add, repository=unscanned)
+        _, early_snapshot = command("database", "snapshot", "--source", "local", repository=unscanned)
+        _, early_accept = command(*accept[:-1], early_snapshot["source_snapshot_sha256"], repository=unscanned)
+        early = early_accept.get("database_bootstrap_deferred") or {}
+        assert early.get("safe_next_action") == "scan_to_establish_baseline", early_accept
+        rep.rec("governance", name, "PASS", "Evidence and scan deferrals, Code → Bootstrap → table alignment, disabled sources")
+    except (AssertionError, KeyError) as error:
+        rep.rec("governance", name, "FAIL", str(error))
+    finally:
+        if session is not None:
+            session.close()
 
 
 def read_baseline_digest(fx, rel):
@@ -1719,7 +1933,7 @@ def opencode_run(fx, model, prompt, timeout_s, artifact):
         out = (e.stdout or b"").decode("utf-8", "replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
         err = (e.stderr or b"").decode("utf-8", "replace") if isinstance(e.stderr, bytes) else (e.stderr or "")
         err += "\n===TIMEOUT===\n"
-    with open(artifact, "w") as f:
+    with open(artifact, "w", encoding="utf-8") as f:
         f.write(out)
         if err:
             f.write("\n===STDERR===\n" + err[-8000:])
@@ -1814,7 +2028,7 @@ def m_attest(rep, work, model, timeout_s, artifacts):
 
 # ---------------------------------------------------------------- compare
 def compare(pa, pb):
-    A, B = json.load(open(pa)), json.load(open(pb))
+    A, B = json.load(open(pa, encoding="utf-8")), json.load(open(pb, encoding="utf-8"))
     # 跨模型对比: 把 establish[claude-sonnet-5] 归一成 establish[*] 使行对齐
     def key(r):
         return (re.sub(r"\[[^\]]+\]$", "[*]", r["suite"]), r["name"])

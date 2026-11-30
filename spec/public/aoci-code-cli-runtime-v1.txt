@@ -104,9 +104,11 @@ session from its state, built from the machine command suffixes and bound,
 as the Guide's commands are, to the running binary and to the repository
 root (`--repo`), so they run from any working directory, with `{completion_file}`,
 `{candidate_file}`, `{mapping_file}`, and `{agent}` left for the Host to fill
-and the session's own Plan and Snapshot paths filled in. The field is
-omitted when there is no next command or the binary cannot be bound, and it
-is never persisted with the session. A batch with tasks also carries
+and the session's own Plan and Snapshot paths filled in. On Windows, Guide and
+onboarding commands escape literal dollar signs in the executable and repository
+paths for PowerShell. The field is omitted when there is no next command or
+the binary cannot be bound, and it is never persisted with the session.
+A batch with tasks also carries
 `completion_template`, the receipt that completes it once its tasks are
 authored. A v1 receipt, which every Migration session takes, may name the
 batch it completes as the template does, or no batch for any pending
@@ -126,6 +128,11 @@ An observational command does not modify the formal index or Baseline unless
 its contract explicitly says otherwise, but local audit evidence can still be
 written when enabled. Formal writes use the existing validation, lock, CAS,
 atomic-write, and recovery pipeline.
+
+`aoci scan` operates on the repository selected by `--repo` or by automatic
+discovery. It rejects positional arguments with exit 2 before scanning or
+writing a Baseline, including under `--dry-run`. With `--json`, the rejection
+uses the CLI error envelope with `error_code=invalid`.
 
 Configuration commands
 ----------------------
@@ -164,14 +171,17 @@ transaction, published under the index lock in this order: the Root
 publish is against the exact preimage the receipt names; the Meta, Code, and
 Database Volumes are guards that must be unchanged before every publish and
 are never written. The receipt is `locale-<id>.json` under
-`.aoci/transactions`: while it is pending every other command exits 2 with
-`cognition_recovery_pending`, the Agent Guide names it, running the same
+`.aoci/transactions`: while it is pending every other command except `mcp`,
+`ui`, and `index agent guide` exits 2 with `cognition_recovery_pending`, the
+Agent Guide names it, running the same
 command with the same target resumes it, and another target exits 3. A
 Baseline record of the Root that no longer matches the file exits 3 before
 any write. When the Ledger is enabled the terminal event
 `locale_switch_apply` is written once. `locale_migration` is absent for this
-layout; the same Locale exits 0 and writes nothing. The managed AGENTS block
-is re-rendered in the new Locale after the transaction completes.
+layout; the same Locale exits 0 and leaves the Root, configuration, and
+Baseline unchanged, re-rendering only a managed AGENTS block that differs from
+that Locale's rendering. The managed AGENTS block is re-rendered in the new
+Locale after the transaction completes.
 
 On a Legacy single-file index, `set locale` to a Locale other than the one
 the index was written in exits 3 before any write: that index is read-only
@@ -186,7 +196,8 @@ when a header changes, and `.aoci/baseline.json` with the records of the
 rewritten assets moved to their new bytes, each publish against the exact
 preimage the receipt names, the Root and every other Volume unchanged guards.
 The receipt is `relocate-<id>.json` under `.aoci/transactions`: while it is
-pending every other command exits 2 with `cognition_recovery_pending`, the
+pending every other command except `mcp`, `ui`, and `index agent guide` exits
+2 with `cognition_recovery_pending`, the
 Agent Guide names it, and running `index relocate` again resumes it. A
 Baseline record of a rewritten asset that no longer matches the file exits 3
 before any write; roots already neutral exit 0 and write nothing; `--dry-run`
@@ -220,8 +231,20 @@ activate the desired policy.
 On success `--json` returns the Managed Scope policy version,
 `status=ready_for_initial_scan`, `baseline_advanced=false`,
 `index_changed=false`, and `rules` in rule-ID order. Each rule includes
-`rule_id`, `pattern`, and `added`. Use `scope rule remove <rule-id>` and
-`scope activate` to bring a deferred directory into scope after scanning.
+`rule_id`, `pattern`, and `added`. After scanning, use `scope rule remove`
+with one or more rule IDs and then `scope activate` to bring deferred
+directories into scope.
+
+`scope rule remove <rule-id> [<rule-id>...]` validates every supplied ID and
+updates the desired policy once. An unknown or duplicate ID rejects the batch
+without saving it. Before the first scan, the desired policy takes effect at that scan. With a
+Baseline, the active scope, Index and Baseline are untouched until a separate
+Scope Change activates the policy. Removing an exclude rule can widen coverage;
+removing an index rule can narrow it, depending on the remaining rules and
+profile. The combined change uses the existing Scope Change preview, approval,
+and Apply guards, including the human approval required for protected coverage
+reductions. The single-ID JSON result keeps
+`rule_id`. The batch result carries `rule_ids` in argument order in its place.
 
 Managed Scope activation
 ------------------------
@@ -248,8 +271,12 @@ Git-untracked Safe Inventory source candidates referenced by the readable Code i
 including Observe fingerprints. Formal cognition assets, missing files, and
 files outside Git repositories are not untracked source diagnostics. Child Git
 repositories under a non-Git container use their own Git tracking facts.
-This diagnostic changes no exit code, governance stage, or source eligibility;
-Git-tracked includes staged files and is not proof of a commit or reproducibility.
+By default the diagnostic does not change the exit code. With
+`--fail-on-untracked`, a nonempty diagnostic exits 1 after printing the
+status, preserving the same status object under `--json`. Combined with
+`--transaction` it is invalid input and exits 2. Neither mode changes governance stage or source
+eligibility. Git-tracked includes staged files and is not proof of a commit or
+reproducibility.
 The status query writes no repository files, fingerprint cache, or Ledger events.
 In particular, a Legacy stale source still requires an explicit Entry candidate,
 the one Legacy index write this release retains; Volumes source drift remains

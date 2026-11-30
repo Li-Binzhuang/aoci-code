@@ -177,7 +177,7 @@
       "description": "Host recovery contract when no Header dictionary exists",
       "used_by": "internal/mcptools/tools_header.go:registerHeaderTool",
       "protocol_tokens": [
-        "aoci_report"
+        "aoci cognition onboard start"
       ],
       "locale_anchors": {
         "zh-CN": [
@@ -217,6 +217,10 @@
       "path": "contracts/mcp/input-schema-descriptions.json",
       "description": "Locale-specific natural-language descriptions for versioned MCP input schemas",
       "used_by": "internal/mcptools/tools_contract_assets.go:loadMCPInputSchemas",
+      "variables": [
+        "RootOverviewInvariantsMaxChars",
+        "RootOverviewProjectMaxChars"
+      ],
       "protocol_tokens": [
         "aoci_overview",
         "aoci_get_entries",

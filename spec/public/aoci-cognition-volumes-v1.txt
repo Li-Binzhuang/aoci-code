@@ -190,13 +190,14 @@ response; it is empty for absent scopes and token fallback.
 
 7. Shared daily governance facts
 
-Volumes Verify, Check, Guide, and no-argument Maintain consume one private,
+Volumes Verify, Check, Guide, no-argument Maintain, status-page suggestions,
+and the Apply terminal proof consume one private,
 deterministic read-only assessment over the current CognitionSet, managed
 scope, safe business-source inventory, existing Baseline and Database Binding,
 accepted saved Database Evidence, cognition budget, relations, and current
 transaction/recovery state. The assessment is not a new public protocol
 family, Baseline, or authority. Given identical formal bytes, Baseline,
-configuration, and Evidence, all four consumers must agree on layout, enabled
+configuration, and Evidence, the consumers must agree on layout, enabled
 domains, structural validity, governance alignment, object/source/binding
 counts, drift, Evidence and Binding state, budget, pending work, blockers, and
 the one next required action. It always reports network_accessed=false.
@@ -206,6 +207,16 @@ Root+Meta+Code+Database are complete legal layouts. Undeclared Code or
 Database is not_applicable and contributes no Missing, Unbaselined, Evidence,
 or Binding debt. An enabled Database domain requires current accepted saved
 Evidence and current bindings; AOCI never connects to obtain them.
+
+For an enabled, collectable source with accepted Evidence and no Database
+Volume, the shared decision keeps Code authoring and required Observe review
+ahead of bootstrap_database_cognition. Auto acceptance and Database Cognition
+status project the shared next action for pending work, including missing Code
+Baseline, missing Evidence for another source, and formal asset restoration.
+A disabled source contributes a blocker only for formal table Entries that
+depend on it. Outstanding Code siblings still
+complete through their issued batches. Closing Code reports Bootstrap as the
+next step and keeps governance unaligned until Database authoring completes.
 
 Volume Verify distinguishes structure_valid from governance_aligned and never
 advances Baseline, Binding, or Evidence. Volume Check returns ok=true and
@@ -249,9 +260,11 @@ then selects already-aligned Code Entries for explicit model review by
 deterministic Entry cost and C-band budget facts, transports the current
 complete Entries, and records resumable checkpoint progress. Review order is
 budget overage first, then Entries at or above the machine high-importance
-C value whose S is "-", then C and Entry cost; each candidate carries a
-selection_reason, and s_absent_high_importance is a structural fact about the
-Entry, never a judgement that an S is owed. The program still
+C value whose S is "-", then Entries whose E scale letter contradicts the
+source line count under the Meta thresholds, then C and Entry cost; each
+candidate carries a selection_reason (e_scale_mismatch for that rank), and
+s_absent_high_importance and e_scale_mismatch are structural facts about the
+Entry, never a judgement that a change is owed. The program still
 generates no semantics, truncates nothing, and lowers no C value; review
 batches close through the existing Update, Baseline, and Recovery authorities,
 an all-no-change batch advances with zero formal writes, and an altered replay
@@ -282,12 +295,14 @@ targets under one Managed Scope and Composite preimage. It may exceed one batch
 and is not an atomic-write boundary. Maintain deterministically issues one
 current machine batch of at most the team batch size — the configuration key
 `code_cognition_batch_entries`, machine default 50, never above the wire
-ceiling EntriesBatchMaxItems=200 — cut earlier where the Code part of the
-response would exceed the team transport budget
+ceiling EntriesBatchMaxItems=200 — cut earlier where the serialized response
+would exceed the team transport budget
 `maintain_transport_budget_bytes` (machine default 24 KiB, inclusive range
-16 KiB through 192 KiB; the batch always carries at least one candidate;
-Database candidates keep their own `database_cognition_batch_evidence_bytes`
-bound) or where its source would pass 20,000 lines of reading (a machine
+16 KiB through 192 KiB; the batch always carries at least one candidate, and
+if a single candidate still exceeds the budget it ships complete with
+`transport_budget_exceeded: true`; Database candidates are bounded by both
+`database_cognition_batch_evidence_bytes` and
+`maintain_transport_budget_bytes`) or where its source would pass 20,000 lines of reading (a machine
 constant; a larger file travels alone, and a candidate whose line count is not
 known never cuts) — and reports
 logical_plan, batch_identity, total_targets, max_entries,
@@ -318,17 +333,66 @@ structure and the parts that decide its behaviour, and an Entry states only what
 that reading showed. The machine reports the volume; it never judges the reading.
 
 Each current batch is an independent atomic Apply. A successful Apply advances
-the formal Volume and Baseline to a new preimage. If remaining is nonzero, the
-Host calls no-argument Maintain again and receives the next complete current
-batch. The batch is sized so the model authors it inline as one
+the formal Volume and Baseline to a new preimage. Outside an active parallel
+wave, if remaining is nonzero, the Host calls no-argument Maintain again and
+receives the next complete current batch. For a parallel wave, follow L4
+Completion below. The batch is sized so the model authors it inline as one
 aoci_update_entry call; a Maintain response keeps its candidates, plans, and
 receipts complete while per-item governance enumerations (findings, drift
 lists, the review closure) carry a leading sample plus complete counts under
-`list_truncation` / `review_total`, and the four per-asset governance records
+`list_truncation` / `review_total` / `write_total`. The four per-asset governance records
 (`root`, `meta`, `code`, `database`) stay off the wire, since
-`cognition_receipt` and `code_plan` carry those identities, so the response
-fits ordinary Host tool-result windows regardless of repository size. Verify
-and Check keep reporting every item and every record. Missing, Stale, or
+`cognition_receipt` and `code_plan` carry those identities. Maintain measures
+the serialized UTF-8 tool text including its trailing newline and reduces
+the advisory samples as needed. Samples contain at most 20 items, or at most
+five alongside candidates. A sample may be empty, with its complete count
+still reported. If the response still exceeds the budget, Maintain cuts the
+candidate batch further before issuing it. A single candidate with its
+required fields still travels complete if it exceeds the budget, with
+`authoring_batch.transport_budget_exceeded: true`. An already delivered sibling
+or optimization batch keeps its bindings and travels complete with this marker
+if it exceeds the current budget. Required Observe evidence and the current
+batch's orphan removal obligations travel complete. See Observe evidence
+review below for the terminal route when its list exceeds the MCP limit.
+
+A successful ordinary Volumes Apply returns the longest prefix of its
+alignment `findings` that fits both bounds. The list has at most 20 items, and
+the serialized UTF-8 tool text, including the trailing newline, uses the
+team's Maintain transport budget. Apply reserves the other response fields
+first. If no item fits, the sample is empty and the other fields stay
+complete. If the response still exceeds the transport budget with an empty
+sample, including an aligned final Apply carrying `terminal_proof`, Apply sets
+`transport_budget_exceeded: true` (omitted otherwise) and returns all
+committed and confirmed facts complete; such a response may exceed the host
+tool-result window.
+`finding_count` reports the complete count. A truncated list carries
+`findings_truncated` with the count `limit`, the reply `byte_limit`, the
+complete `total`, and `by_kind` counts across the complete list. A kind is the
+diagnostic prefix before the first colon and space, or the entire code for a
+diagnostic without detail. The sample may omit an entire kind. Apply omits
+`findings_truncated` when the list is complete. The sample does not affect
+`remaining`, `aligned`, `terminal_proof`, or `next_action`. Candidate repair
+findings remain complete.
+
+The combined number of candidates and Code removals per batch is at most
+EntriesBatchMaxItems=200. `orphan_remove_candidates_total` reports the full orphan
+count, and `authoring_batch.remaining` includes Code removals left for later
+batches. The Host reads the full result and submits the complete machine batch
+and the required review or removals.
+
+`governance.budget.s` reports effective S token ceilings by importance C.
+Each ceiling is the greater of the configured S token maximum and the
+effective Meta S rune quota for that C. The token estimate is the UTF-8 byte
+count divided by three and rounded down. The rune quota applies independently.
+The budget mode determines whether the token ceiling is enforced. Candidate
+repair findings report the exceeded ceiling and its unit.
+
+Pure Database candidate responses use the independent Evidence limit stated
+above. That exception applies only to responses without required Observe
+review or orphan removals. A response combining Database candidates with
+required Observe review uses the whole-response transport budget, including
+the single-candidate rule. Verify and Check
+keep reporting every item and every record. Missing, Stale, or
 Unbaselined targets keep Guide and Maintain
 authoring_required; neither may report Whole-Index aligned until remaining and
 all governance debt are zero. Source, Scope, Composite, or candidate-receipt
@@ -347,9 +411,9 @@ longer holds the text passes `include_instructions: true` on its next
 context-compaction reload advances the refresh generation, so the Maintain
 after it carries the contract without any flag. What a response adds beyond
 the contract (the optimization review note) rides in `instructions` either
-way. The transport budget reserves the contract only on the rounds that carry
-it, so a later round of the same process may issue more candidates of the
-same ordered targets than the first; the Guide and the `scan` estimate
+way. Sequential rounds that carry a reference can use more of the budget
+for candidates. Issued parallel and optimization batches reserve the full
+contract for a later `include_instructions` call. The Guide and the `scan` estimate
 project the first round's shape. A batch is still decided by the repository
 state alone: calling Maintain again on an unchanged repository issues the
 same targets in the same order, and a batch already applied is never issued
@@ -365,6 +429,14 @@ need not run after it: the task's cognition closing ends with that result.
 The shared facts rule over the Apply's own inspector: an Apply whose facts
 still see a blocker answers `aligned=false` with the blocker's remediation,
 never an aligned proof. The CLI commands remain for CI and for a person.
+
+If the index lock cannot be acquired for the alignment snapshot after an
+ordinary batch has committed, Apply reports `status=applied` with the actual
+`applied` count and a finding prefixed by `[alignment_snapshot_unavailable]`.
+It omits `remaining` because the count is unknown, reports `aligned=false`,
+and omits `terminal_proof`. The `next_action` is
+`call_no_argument_aoci_maintain_for_current_machine_batch`, which tells the
+Host to call no-argument Maintain to read the current state.
 
 Results that hand the next step to the CLI carry the commands to run: a
 blocked Maintain names a blocker the Host can clear itself (baseline_missing,
@@ -405,12 +477,31 @@ policy. When the posture lets the model acknowledge and Maintain has a batch
 to issue, the review rides with the batch instead: Maintain answers
 authoring_required with the batch and the observe_review listing, whose
 confirm_request names aoci_update_entry, and the batch confirms the listing
-through its own observe_review {review_digest, reviewed_by}, recorded by the
-same Scope transaction before the Entries are planned and reported beside the
-outcome as observe_review {status, review_digest, acknowledged,
-acknowledged_paths, transaction_id}. A digest the current list no longer has
-is the zero-write repair finding observe_review_stale with the current listing
-in observe_review_current; nothing pending is a no-op. Approval, drift, CAS,
+through its own observe_review {review_digest, reviewed_by}. The existing Scope
+transaction records it after Entries Apply succeeds and reports observe_review
+{status, review_digest, acknowledged, acknowledged_paths, transaction_id}.
+A zero-write Entries refusal preserves the Baseline and pending review. A
+digest that is stale at preflight returns the zero-write finding
+observe_review_stale. If the evidence moves during Apply, the response reports
+the committed Entries, keeps the structured observe_review_stale finding
+outside alignment truncation with next_action review_current_observe_evidence,
+and returns the current listing in observe_review_current without acknowledging
+the changed evidence. If Observe acknowledgement fails and leaves an active
+Scope transaction receipt, the response preserves the Scope failure finding and
+routes to Scope recovery (close_pending_recovery with scope status, scope
+resume --transaction, and Agent Guide) before any batch retry. Because Entries
+Apply and Observe acknowledgement are two independent transactions, a crash
+between them leaves the committed Entries and Code/Database Baseline durable
+while the Observe review remains pending without silent loss: retrying the same
+batch recovers directly (for an ordinary batch, Maintain can also re-issue the
+pending review); for a cognition optimization batch, the completed Entries
+receipt is archived into history before the Scope transaction runs so no active
+Entries receipt blocks Observe acknowledgement or recovery, whereas
+acknowledging Observe separately and requesting a fresh cognition_optimization
+Maintain batch instead of retrying the original batch completes formally
+aligned without carrying the earlier batch's replaced count into the draft
+checkpoint. Nothing pending is a no-op.
+Approval, drift, CAS,
 Recovery, and other safety boundaries still apply, and the final Apply's
 terminal_proof closes the work. Acknowledgement alone neither creates Entries
 nor completes indexing.
@@ -545,7 +636,10 @@ Entry write, and never records an attached Observe review. Existing single-objec
 C3 inputs remain compatible. No new MCP tool is added. AOCI derives the internal Change
 Envelope from the complete current batch and current CognitionSet. Code
 machine batches add code_batch_id and per-target candidate_id to the existing
-path/source_sha256 binding. A batch item may name only its object (path, or
+path/source_sha256 binding. Every explicit code_batch_id or Database batch_id
+requires the entire issued Entry set for its domain, including when there are
+zero submitted Entries for that domain. Omitting a domain with an explicit ID
+refuses the entire request before writes. A batch item may name only its object (path, or
 object_ref for a Database item) and its new_entry: AOCI completes an omitted
 source_sha256 and candidate_id from the issued receipt of that batch and then
 checks them exactly as it checks copied ones, so a source that moved after
@@ -580,6 +674,9 @@ Every production batch candidate carries this immutable original position into
 Impact; internal sorting may change processing order but must not recreate or
 renumber candidate_index. Duplicate identities retain the original position
 of each submitted occurrence rather than being collapsed or path-looked-up.
+A finding about a target omitted from the submitted array has no 1-based
+submitted position and omits candidate_index from its JSON object rather than
+emitting 0.
 
 All independently repairable candidate errors in the complete batch are
 returned by the first attempt, ordered by domain, path, field, rule_code, then
@@ -596,8 +693,21 @@ candidate position are unambiguous. It reports the exact 1-based candidate
 index, path, failed binding field, expected machine value, and submitted value.
 Likewise, a wrong top-level code_batch_id is repairable only when the complete
 submitted candidate bindings uniquely identify one current receipt; its action
-changes only code_batch_id and preserves all Entries. A missing, stale,
-ambiguous, incomplete, or otherwise unprovable receipt remains stopped. Actual
+changes only code_batch_id and preserves all Entries. When the submitted
+code_batch_id names a valid current receipt (including an issued parallel
+sibling) whose target set is incomplete and whose source bindings still hold,
+the refusal is a zero-write repair_required with
+rule_code=code_candidate_batch_incomplete and omitted candidate_index. When at
+most 10 targets are missing, one finding per missing target names its path and
+canonical identity in findings and retry_scope; when more than 10 targets are
+missing, a single summary finding reports the total missing count, the leading
+10 missing paths (and canonical identities in candidates), and the remaining
+count with an empty retry_scope. In both cases the top-level next_action
+instructs the Host to use the complete candidate list of the same issued batch
+to add every missing candidate while keeping already-authored entries unchanged
+and resubmit the same complete batch. A missing, stale, ambiguous, or otherwise
+unprovable receipt (or an incomplete submission paired with a wrong
+code_batch_id, an unissued target, or drifted source) remains stopped. Actual
 source, Scope, Composite, CAS, or Recovery drift is never reclassified as a
 copied-field repair.
 
@@ -684,18 +794,32 @@ Targets use the fixed Code-then-Database order. Every candidate is applied and
 validated in memory before formal replacement. The existing AtomicWriteCAS is
 invoked at most once for Code, at most once for Database, and at most once for
 the combined Baseline/Database Binding postimage. If no target was replaced,
-failure leaves zero formal changes. If one target is visible and a later target
-or Baseline step fails, success is forbidden and the existing Entries recovery
-path retains a version-4 receipt with each affected Volume id, path, exact
-preimage bytes, and postimage plus the Baseline preimage identity.
-Retrying the identical evidence-bound candidate rolls forward remaining bytes,
-advances the unchanged Baseline map, records the existing Ledger/governance
-evidence, archives recovery, and is idempotent.
+failure leaves zero formal changes. If one target is visible and a later target or Baseline step fails, success is
+forbidden, formal_writes_started reports true, and the existing Entries recovery
+path retains a version-4 receipt with each byte-changed Volume id, path, exact
+preimage bytes, and postimage plus the Baseline preimage identity and Guards.
+When a mixed batch changes one Volume's bytes while the sibling Volume stays
+byte-identical (advancing only its Baseline source fingerprint or Database
+Evidence binding), the unchanged Volume is recorded in Guards rather than
+Assets; the receipt is validated with the same reader before any formal write so
+it is always readable and replayable, and pre-fix version-4 receipts that named
+both batch identities alongside the written sibling Volume remain readable on
+upgrade for forward resume by resubmitting the identical batch through
+aoci_update_entry (the internal pre-Baseline rollback is not a public command). Before saving the updated
+Baseline, every Volume fingerprint recorded into Baseline is checked against
+its planned postimage or receipt Guard; any third-party mismatch fails closed,
+keeping the active receipt and original Baseline intact for recovery. Retrying
+the identical evidence-bound candidate rolls forward remaining bytes, advances
+the unchanged Baseline map, records the existing Ledger/governance evidence,
+archives recovery, and is idempotent; when a recovery replay or
+fingerprint-only Apply actually publishes new Baseline bytes, it reports
+formal_writes_started=true rather than zero-write duplicate wording, while a
+subsequent truly zero-change resubmission keeps formal_writes_started=false.
 
 When policy selects rollback before Baseline advancement, and source/Evidence,
 Root, Meta, non-write guards, Baseline, and every participant are still proven
 preimage or transaction postimage, AOCI restores changed Volumes in reverse
-order with the existing AtomicWriteCAS and archives the receipt. Unknown or
+order with the existing AtomicWriteCAS and clears the active receipt. Unknown or
 third-party bytes hard-block; rollback never guesses. Receipt or Ledger failure
 after Baseline advancement resumes the same transaction instead of rolling
 back an unproven Baseline.
@@ -726,7 +850,8 @@ different image histories; conflicting same-image events still fail closed.
 Older binaries reject version-2 receipts; complete recovery with the newer
 binary before downgrading.
 
-A batch that carries only removals is identified by its paths. When an
+A batch that carries only removals and no explicit batch ID is identified by
+its paths. When an
 earlier removal of the same paths has completed and one of them carries an
 Entry again, the batch is a new removal with its own receipt and Ledger
 identity; with no such Entry the earlier receipt answers it as a replay.
@@ -782,10 +907,13 @@ setting and is recognised by what it does: when a sibling of a plan has
 applied and every other outstanding one was never handed to any session,
 those are released and the build is marked as one session's, and while that
 same work is outstanding every no-argument Maintain issues the single
-current batch at full size. The mark is a runtime fact under `.aoci`, in no
-identity; it names the work it was made for, each target with its source
-digest, and holds for nothing else, so work it does not name, however the
-earlier work ended, is offered as siblings again. A sibling any session was handed keeps its
+current batch at full size. The mark is a runtime hint under `.aoci`. It
+tracks outstanding targets and their source digests. Successful Code
+Applies retire their targets when Baseline advancement is verified.
+Maintain retires targets absent from the work it observes, including when
+the remaining work fits one batch. A target that becomes work again after
+retirement is offered as siblings when the usual parallel cut applies,
+even if its source bytes are the same. A sibling any session was handed keeps its
 plan; a released one asked for by `batch_id` answers
 `maintain_batch_id_unknown` with zero writes and the replan hint. The wire
 ceiling is 4. It is
@@ -799,7 +927,10 @@ used, every sibling against the same plan preimage: the Code Volume digest,
 the Composite identity, and the Scope identity at issuance. Sibling target
 sets are disjoint by construction; each sibling has its own `batch_id` and
 every sibling records the one `logical_plan`. The response delivers the first
-sibling as today's complete current batch, within the transport budget, and
+sibling as today's complete current batch under the transport budget rules
+above. Maintain records sibling delivery after building the bounded response.
+Code orphan removals ride with the first delivered batch, including redelivery
+of that batch. The response
 lists the others under `code_plan.siblings` as issued, not delivered: each
 with `batch_id`, `included`, and `state` (`issued`, `delivered`, `applied`,
 `invalidated`). A listing carries no target paths since 2026-11: the Agent
@@ -808,13 +939,28 @@ cost a quarter of each batch. The server that was handed a sibling by a
 no-argument Maintain answers that same sibling again while it is
 outstanding, as a single batch always was; another server, or a request by
 `batch_id`, takes one no session holds. Plan records are read and written
-under the index lock, and a call that finds the Code Volume moved since it
-loaded starts over instead of judging the plan. A Host obtains a sibling's complete
+under the index lock. A no-argument call rechecks the Code Volume, plan
+marker, and Baseline of its assessment before using it to issue a plan.
+An assessment recommending restoration of formal assets is also checked
+under the lock against the formal assets it would restore and pending
+Recovery state. A moved snapshot requires a fresh assessment. If the
+bounded reload cannot settle, the tool error is a `write_conflict` with
+`reason_code=maintain_snapshot_changed` and structured
+`next_action=call_no_argument_aoci_maintain_for_current_machine_batch`.
+A Host obtains a sibling's complete
 candidates with `aoci_maintain` carrying that `batch_id`; the response is a
 complete current batch sized by the same transport budget, marked
 `sibling_of` the logical plan, and its `next_action` is
 `author_complete_current_machine_batch`. A Host never slices Maintain output;
 a sibling is the machine's cut, delivered whole.
+
+Delivery by `batch_id` reads the current team transport budget under the
+index lock. Under a reduced transport budget, an undelivered sibling that
+would exceed the budget is cut again. The response names the new
+`batch_id`, the previous receipt no longer authorizes Apply, and the released
+targets remain for later batches. Delivered siblings retain their bindings.
+After an optimization Apply, the next unissued batch is cut from the remaining
+objects in checkpoint order using the current budget.
 
 Apply. `aoci_update_entry` with the `code_batch_id` of any issued sibling is
 accepted in any order. The preimage rule is relaxed exactly this far: the Code
@@ -866,10 +1012,15 @@ governed-batch lock; the second sees the first's postimage as its preimage
 and proceeds under the rule above. No second lock, transaction, Ledger, or
 Recovery path exists; a failure mid-Apply recovers as a single batch does.
 
-Completion. `remaining` counts targets outside every issued sibling; the
-Apply after which `remaining` is zero and no sibling is outstanding carries
-`terminal_proof`, and Guide reports aligned only then. Hosts may run siblings sequentially with one
-agent, which is just today's flow with the batches issued ahead of time.
+Completion. Maintain and successful Apply both use `remaining` for targets
+outside every live issued or delivered sibling. Targets released by an
+invalidated sibling count again if they still need work. Finish outstanding
+siblings even when `remaining` is zero. The Apply after which `remaining` is
+zero and no sibling is outstanding carries `terminal_proof` when governance is
+aligned, and Guide reports aligned only then. A Host working alone may call
+no-argument Maintain after its Apply to release siblings that were never
+delivered and continue sequentially. Once the wave has ended, call
+no-argument Maintain for any remaining targets.
 
 Conformance the implementation must ship: output for work that fits one
 batch, and under a value of 1, is byte-identical to the single-batch

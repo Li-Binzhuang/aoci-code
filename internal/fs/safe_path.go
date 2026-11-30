@@ -9,8 +9,14 @@
 package fs
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
+	"io"
+	"os"
 	"path"
+	"path/filepath"
 	"strings"
 )
 
@@ -29,6 +35,10 @@ var (
 	ErrRelPathUNC      = errors.New("path_unc_rejected")
 	ErrRelPathNoTarget = errors.New("path_without_target")
 	ErrRelPathEscapes  = errors.New("path_escapes_repository")
+	// ErrUnsafeDirPath reports a directory path under the repository whose
+	// segment is a symbolic link, irregular entry (e.g. junction), non-directory,
+	// or resolves outside the repository root.
+	ErrUnsafeDirPath = errors.New("unsafe_dir_path")
 )
 
 // RelPathMessageKey names the UI catalog message that explains a
@@ -92,4 +102,131 @@ func NormalizeRelPath(raw string) (string, error) {
 		clean += "/"
 	}
 	return clean, nil
+}
+
+// HashRegularFileInRoot streams the SHA-256 of root/rel only when every
+// component of rel is a real directory or, last, a regular file inside root:
+// a symbolic link, a FIFO, or a device anywhere on the way is refused before
+// anything is opened, the opened file must be the one inspected, and the
+// bytes are hashed as they are read, never held whole (rv34, rv35).
+func HashRegularFileInRoot(root, rel string) (string, error) {
+	clean, err := NormalizeRelPath(rel)
+	if err != nil {
+		return "", err
+	}
+	parts := strings.Split(clean, "/")
+	current := root
+	var inspected os.FileInfo
+	for index, part := range parts {
+		current = filepath.Join(current, part)
+		info, err := os.Lstat(current)
+		if err != nil {
+			return "", err
+		}
+		last := index == len(parts)-1
+		if info.Mode()&os.ModeSymlink != 0 || (last && !info.Mode().IsRegular()) || (!last && !info.IsDir()) {
+			return "", fmt.Errorf("not a regular file inside the repository: %s", clean)
+		}
+		inspected = info
+	}
+	file, err := os.Open(current)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil || !os.SameFile(inspected, opened) {
+		return "", fmt.Errorf("file changed while it was opened: %s", clean)
+	}
+	digest := sha256.New()
+	if _, err := io.Copy(digest, file); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(digest.Sum(nil)), nil
+}
+
+// UnsafeDirPathSegment extracts the offending repository-relative segment from
+// an ErrUnsafeDirPath error, or returns "" for other errors.
+func UnsafeDirPathSegment(err error) string {
+	if !errors.Is(err, ErrUnsafeDirPath) {
+		return ""
+	}
+	prefix := ErrUnsafeDirPath.Error() + ": "
+	msg := err.Error()
+	if idx := strings.Index(msg, prefix); idx >= 0 {
+		return strings.TrimSpace(msg[idx+len(prefix):])
+	}
+	return ""
+}
+
+// CheckDirInRoot validates rel with NormalizeRelPath and inspects every
+// existing segment under root with os.Lstat without creating directories.
+// Any existing symbolic link, irregular entry, non-directory, or resolved path
+// outside the resolved repository root returns an ErrUnsafeDirPath error.
+func CheckDirInRoot(root, rel string) error {
+	_, err := walkDirInRoot(root, rel, false, 0)
+	return err
+}
+
+// EnsureDirInRoot validates rel with NormalizeRelPath, refuses any symbolic
+// link, irregular entry, or non-directory segment under root, creates missing
+// directory segments with perm, and confirms the resulting directory resolves
+// inside the resolved repository root.
+func EnsureDirInRoot(root, rel string, perm os.FileMode) (string, error) {
+	return walkDirInRoot(root, rel, true, perm)
+}
+
+func walkDirInRoot(root, rel string, create bool, perm os.FileMode) (string, error) {
+	clean, err := NormalizeRelPath(rel)
+	if err != nil {
+		return "", err
+	}
+	clean = strings.TrimSuffix(clean, "/")
+	if clean == "" {
+		return "", ErrRelPathNoTarget
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return "", err
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(absRoot)
+	if err != nil {
+		return "", err
+	}
+	parts := strings.Split(clean, "/")
+	current := absRoot
+	deepestExisting := absRoot
+	for index, part := range parts {
+		current = filepath.Join(current, part)
+		segRel := strings.Join(parts[:index+1], "/")
+		info, statErr := os.Lstat(current)
+		if statErr != nil {
+			if !errors.Is(statErr, os.ErrNotExist) {
+				return "", statErr
+			}
+			if !create {
+				break
+			}
+			if mkErr := os.Mkdir(current, perm); mkErr != nil {
+				return "", mkErr
+			}
+			info, statErr = os.Lstat(current)
+			if statErr != nil {
+				return "", statErr
+			}
+		}
+		if info.Mode()&os.ModeSymlink != 0 || info.Mode()&os.ModeIrregular != 0 || !info.IsDir() {
+			return "", fmt.Errorf("%w: %s", ErrUnsafeDirPath, segRel)
+		}
+		deepestExisting = current
+	}
+	resolvedExisting, err := filepath.EvalSymlinks(deepestExisting)
+	if err != nil {
+		return "", err
+	}
+	relCheck, err := filepath.Rel(resolvedRoot, resolvedExisting)
+	if err != nil || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(filepath.Separator)) || filepath.IsAbs(relCheck) {
+		return "", fmt.Errorf("%w: %s", ErrUnsafeDirPath, clean)
+	}
+	return current, nil
 }

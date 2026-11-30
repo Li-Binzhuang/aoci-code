@@ -317,6 +317,7 @@ type DatabaseEvidenceFacts struct {
 }
 
 type Facts struct {
+	BaselineSHA256          string                 `json:"-"` // Exact Baseline bytes used by this assessment.
 	Version                 string                 `json:"version"`
 	Layout                  string                 `json:"layout"`
 	EnabledDomains          []string               `json:"enabled_domains"`
@@ -359,6 +360,45 @@ type Facts struct {
 	// so a review confirms exactly the bytes it was shown.
 	ObservedEvidence     []ObservedEvidence `json:"-"`
 	ObservedReviewDigest string             `json:"-"`
+}
+
+// CodeReadyForDatabaseBootstrap is shared by governance routing and the
+// Bootstrap preflight. Database Evidence does not establish Code readiness.
+func (facts *Facts) CodeReadyForDatabaseBootstrap() bool {
+	drift := facts.CodeDrift
+	return facts.StructureValid && facts.Code.AssetState == cognition.AssetPresent &&
+		facts.ManagedScope.Aligned && facts.ManagedScope.ObservedPendingReview == 0 &&
+		len(drift.Missing)+len(drift.Orphan)+len(drift.Stale)+len(drift.Unbaselined) == 0 &&
+		!slices.ContainsFunc(facts.Findings, func(finding Finding) bool {
+			return finding.Code == "code_volume_unbaselined"
+		})
+}
+
+// DatabaseCognitionReport keeps the domain's counts and alignment. When it
+// owes work, its next action must respect the shared governance decision.
+func (facts *Facts) DatabaseCognitionReport() dbcognition.Assessment {
+	report := facts.DatabaseCognition
+	if !report.CognitionCurrent {
+		report.NextAction = facts.NextRequiredAction
+	}
+	return report
+}
+
+// DatabaseEvidenceRemediation describes the next operation for an Evidence
+// stop. Only sources with missing or invalid Evidence need a snapshot.
+func (facts *Facts) DatabaseEvidenceRemediation() (bootstrap bool, snapshotSources []string) {
+	if facts.Result != ResultEvidenceRequired {
+		return false, nil
+	}
+	if facts.NextRequiredAction == machinecontract.DatabaseCognitionActionBootstrapVolume {
+		return true, nil
+	}
+	for _, source := range facts.DatabaseCognition.Sources {
+		if source.State == machinecontract.DatabaseCognitionEvidenceUnavailable || source.State == machinecontract.DatabaseCognitionEvidenceInvalid {
+			snapshotSources = append(snapshotSources, source.SourceID)
+		}
+	}
+	return false, snapshotSources
 }
 
 // ObservedEvidence is one Observe source whose bytes moved since the active
@@ -429,7 +469,7 @@ type ListTruncation struct {
 // available from Verify and Check. Counts and every scalar fact are unchanged,
 // so the projection never alters a governance decision.
 func BoundListsForTransport(facts *Facts, limit int) *Facts {
-	if facts == nil || limit <= 0 {
+	if facts == nil || limit < 0 {
 		return facts
 	}
 	bounded := *facts
@@ -515,6 +555,20 @@ func AssessWithSnapshot(root string, cfg *config.Config, set *cognition.Set) (*F
 	return facts, snapshot, err
 }
 
+// BaselineRestoreError binds the restore command to the malformed Baseline
+// that prompted it. Maintain rechecks the digest under the index lock.
+type BaselineRestoreError struct {
+	BaselineSHA256 string
+	Command        string
+	cause          error
+}
+
+func (err *BaselineRestoreError) Error() string {
+	return fmt.Sprintf("volumes_governance_baseline_invalid: %v; %s: %s", err.cause, machinecontract.MaintainActionRestoreFormalAssets, err.Command)
+}
+
+func (err *BaselineRestoreError) Unwrap() error { return err.cause }
+
 func assess(root string, cfg *config.Config, set *cognition.Set, snapshot **managedstate.State) (*Facts, error) {
 	if cfg == nil || set == nil || set.LayoutMode != cognition.LayoutVolumesV1 {
 		return nil, fmt.Errorf("volumes_governance_input_invalid")
@@ -529,7 +583,7 @@ func assess(root string, cfg *config.Config, set *cognition.Set, snapshot **mana
 		ManagedScope: ManagedScopeFacts{Aligned: true},
 	}
 
-	state, exists, err := baseline.Load(root)
+	loadedBaseline, exists, digest, err := baseline.LoadWithDigest(root)
 	if err != nil {
 		// A Baseline that does not parse is most often one a merge left with
 		// conflict markers, the moment its way out is needed most: the same
@@ -543,11 +597,13 @@ func assess(root string, cfg *config.Config, set *cognition.Set, snapshot **mana
 		// Never beside a pending receipt: its Recovery comes first, and the
 		// restore would overwrite the bytes it resumes from.
 		pending, pendingErr := cognitiontxn.Pending(root)
-		if command := restoreCommand(root, append(paths, ".aoci/baseline.json")); command != "" && pendingErr == nil && len(pending) == 0 {
-			return nil, fmt.Errorf("volumes_governance_baseline_invalid: %w; %s: %s", err, machinecontract.MaintainActionRestoreFormalAssets, command)
+		if command := restoreCommand(root, append(paths, ".aoci/baseline.json")); digest != "" && command != "" && pendingErr == nil && len(pending) == 0 {
+			return nil, &BaselineRestoreError{BaselineSHA256: digest, Command: command, cause: err}
 		}
 		return nil, fmt.Errorf("volumes_governance_baseline_invalid: %w", err)
 	}
+	facts.BaselineSHA256 = digest
+	state := loadedBaseline
 	if !exists || state == nil {
 		state = baseline.NewBaseline(nil)
 		facts.Findings = append(facts.Findings, Finding{Code: "baseline_missing"})
@@ -561,15 +617,18 @@ func assess(root string, cfg *config.Config, set *cognition.Set, snapshot **mana
 	assessFormalAsset(root, cfg, state, set.Meta.Descriptor.Path, "meta", facts)
 	assessRootLocale(cfg, set, facts)
 
-	// One managed state per assessment: assessCode loads it for the Code
-	// verdict and the business-source manifest below is built from the same
-	// state instead of loading, evaluating, and hashing the tree a second time.
+	// The Code drift and the formal asset checks share one Baseline read.
+	// The business-source manifest below reuses the resulting managed state.
 	var managed *managedstate.State
 	if asset := enabledAsset(set, cognition.ScopeCode); asset != nil {
 		facts.EnabledDomains = append(facts.EnabledDomains, cognition.ScopeCode)
 		facts.Code = assetFacts(asset, true)
 		facts.CodeEntryCount = asset.ObjectCount
-		assessCode(root, cfg, set, state, facts, &managed)
+		managed, err = managedstate.LoadFromBaseline(root, cfg, loadedBaseline)
+		if err != nil {
+			managed = nil
+		}
+		assessCode(root, cfg, set, state, facts, managed)
 		if snapshot != nil {
 			*snapshot = managed
 		}
@@ -712,7 +771,7 @@ func emptyDrift() Drift {
 		Skipped: []string{}, CurationExcluded: []string{}}
 }
 
-func assessCode(root string, cfg *config.Config, set *cognition.Set, baselineState *baseline.Baseline, facts *Facts, snapshot **managedstate.State) {
+func assessCode(root string, cfg *config.Config, set *cognition.Set, baselineState *baseline.Baseline, facts *Facts, managed *managedstate.State) {
 	asset := set.Volumes[cognition.ScopeCode]
 	ownershipConflicts := map[string]cognition.OwnershipConflict{}
 	ownershipOrphans := []string{}
@@ -731,13 +790,9 @@ func assessCode(root string, cfg *config.Config, set *cognition.Set, baselineSta
 	}
 	ownershipOrphans = sortedUnique(ownershipOrphans)
 	facts.CodeDrift.Orphan = ownershipOrphans
-	managed, err := managedstate.Load(root, cfg)
-	if err != nil {
+	if managed == nil {
 		facts.Findings = append(facts.Findings, Finding{Code: "managed_scope_invalid", Domain: cognition.ScopeCode})
 		return
-	}
-	if snapshot != nil {
-		*snapshot = managed
 	}
 	facts.ManagedScope = ManagedScopeFacts{Aligned: !managed.ScopeChangeRequired,
 		ScopeChangeRequired: managed.ScopeChangeRequired, PolicyIdentity: managed.DesiredPolicyIdentity,
@@ -1068,8 +1123,12 @@ func assessDatabase(root string, cfg *config.Config, facts *Facts) {
 			if !source.Enabled || !dbevidence.EngineCollectable(source.Engine) {
 				continue
 			}
-			_, snapshot, exists, err := dbevidence.LoadSnapshot(root, source.SourceID)
-			if err != nil || !exists || accepted[source.SourceID] != snapshot.SourceSnapshotSHA256 {
+			manifest, snapshot, exists, err := dbevidence.LoadSnapshot(root, source.SourceID)
+			// A snapshot taken under another selection is not current Evidence,
+			// as dbcognition judges it; the subfield said current while the
+			// verdict did not (audit G2-08).
+			if err != nil || !exists || accepted[source.SourceID] != snapshot.SourceSnapshotSHA256 ||
+				!dbevidence.SourceConfigMatchesManifest(source, manifest) {
 				current = false
 				facts.Findings = append(facts.Findings, Finding{Code: "database_evidence_baseline_stale", Domain: cognition.ScopeDatabase, Target: source.SourceID})
 				continue
@@ -1085,7 +1144,8 @@ func assessDatabase(root string, cfg *config.Config, facts *Facts) {
 	}
 	for _, source := range assessment.Sources {
 		switch source.State {
-		case machinecontract.DatabaseCognitionCurrent:
+		case machinecontract.DatabaseCognitionCurrent, machinecontract.DatabaseCognitionSourceDisabled:
+			// Any formal Entry under a disabled source is reported below.
 		case machinecontract.DatabaseCognitionEngineNotImplemented:
 			facts.Findings = append(facts.Findings, Finding{Code: FindingCodeDatabaseEngineNotImplemented, Domain: cognition.ScopeDatabase, Target: source.SourceID})
 		default:
@@ -1107,11 +1167,9 @@ func assessDatabase(root string, cfg *config.Config, facts *Facts) {
 // database cognition status alone said snapshot_or_repair_evidence. The
 // contract routes an absent Volume to snapshot_or_repair_evidence without
 // accepted Evidence and to bootstrap_database_cognition with it; finalize
-// takes that next action from the assessment once an evidence finding is
-// present. A disabled source governs nothing here, and a declaration whose
+// admits bootstrap after Code governance permits it. A disabled source
+// governs nothing here, and a declaration whose
 // engine has no collector stays informational, as in the present-Volume path.
-// Bootstrap itself needs only Code governance, so the verdict never blocks
-// the command that clears it.
 func assessDeclaredSourcesWithoutVolume(facts *Facts, cfg *config.Config) {
 	assessment := facts.DatabaseCognition
 	facts.DatabaseEvidence.Configured = len(cfg.DatabaseSources)
@@ -1131,8 +1189,7 @@ func assessDeclaredSourcesWithoutVolume(facts *Facts, cfg *config.Config) {
 		}
 	}
 	if assessment.NextAction == machinecontract.DatabaseCognitionActionBootstrapVolume {
-		facts.Findings = append(facts.Findings, Finding{Code: "database_evidence_bootstrap_required", Domain: cognition.ScopeDatabase,
-			SafeRepairAction: "aoci database cognition bootstrap, which baseline accept already runs under automation.mode=auto"})
+		facts.Findings = append(facts.Findings, Finding{Code: "database_evidence_bootstrap_required", Domain: cognition.ScopeDatabase})
 	}
 }
 
@@ -1180,8 +1237,7 @@ func AssessProjectedBudget(cfg *config.Config, set *cognition.Set) BudgetFacts {
 	bytes := len(set.Root.Raw) + len(set.Meta.Raw)
 	violations := []cognitionbudget.Violation{}
 	coverage := cognitionbudget.NewSCoverageTally(policy.S)
-	// The S hard limit is the Meta's own rune quota, the same declaration the
-	// error-level rune gate applies when the projected set is parsed.
+	// The Meta rune quota floors the S token limit for the projected set.
 	quota := index.ExtractSQuotaThresholds(string(set.Meta.Raw))
 	for _, id := range []string{cognition.ScopeCode, cognition.ScopeDatabase} {
 		asset := enabledAsset(set, id)
@@ -1219,7 +1275,7 @@ func AssessProjectedBudget(cfg *config.Config, set *cognition.Set) BudgetFacts {
 	return BudgetFacts{Mode: policy.Mode, Status: status, WholeIndexTokens: tokens,
 		TargetTokens: policy.WholeIndex.TargetTokens, WarningTokens: policy.WholeIndex.WarningTokens,
 		MaxTokens: policy.WholeIndex.MaxTokens, R: append([]cognitionbudget.FieldBand{}, policy.R...),
-		S: append([]cognitionbudget.FieldBand{}, policy.S...), Violations: violations,
+		S: cognitionbudget.EffectiveSFieldBands(policy.S, quota), Violations: violations,
 		SCoverage: coverage.Bands, HighImportanceEntries: coverage.HighImportanceEntries,
 		HighImportanceSAbsent:        coverage.HighImportanceSAbsent,
 		HighImportanceSAbsentPercent: coverage.HighImportanceSAbsentPercent()}
@@ -1270,6 +1326,54 @@ func sortedUnique(values []string) []string {
 	return result
 }
 
+// BlockingRemediation selects the finding and action for the shared governance stop.
+func (facts *Facts) BlockingRemediation() (string, string) {
+	// Observe review is the blocker only when the facts chose it: finalize
+	// names it solely when no harder blocking finding exists, so a pending
+	// review beside a budget or scope stop never offers the acknowledge
+	// shortcut (#162).
+	if facts != nil && facts.NextRequiredAction == machinecontract.ActionReviewObservedEvidence {
+		return "observed_pending", machinecontract.ActionReviewObservedEvidence
+	}
+	codes := map[string]bool{}
+	if facts != nil {
+		for _, finding := range facts.Findings {
+			codes[finding.Code] = true
+		}
+	}
+	for _, step := range []struct{ code, action string }{
+		{"recovery_pending", machinecontract.MaintainActionClosePendingRecovery},
+		{"baseline_missing", machinecontract.MaintainActionScanToEstablishBaseline},
+	} {
+		if codes[step.code] {
+			return step.code, step.action
+		}
+	}
+	// A Volume a merge left unlike its Baseline record: authoring findings
+	// usually precede it in the list, and none of them is the blocker. It
+	// comes before a Scope Change and the budget: activation refuses over the
+	// drifted bytes, and a budget read from a mixed index says nothing.
+	if facts != nil && len(facts.RestoreSet()) > 0 {
+		for _, finding := range facts.Findings {
+			if strings.HasSuffix(finding.Code, "_volume_unbaselined") && finding.Cause == CauseVolumeChangedAfterBaseline {
+				return finding.Code, machinecontract.MaintainActionRestoreFormalAssets
+			}
+		}
+	}
+	for _, step := range []struct{ code, action string }{
+		{"scope_change_required", machinecontract.MaintainActionActivateScopeChange},
+		{"cognition_budget_exceeded", machinecontract.MaintainActionResolveCognitionBudget},
+	} {
+		if codes[step.code] {
+			return step.code, step.action
+		}
+	}
+	if facts != nil && len(facts.Findings) > 0 {
+		return facts.Findings[0].Code, machinecontract.MaintainActionResolveBlocker
+	}
+	return "", machinecontract.MaintainActionResolveBlocker
+}
+
 func finalize(facts *Facts) {
 	blocked, evidence, authoring := false, false, false
 	observedPending := false
@@ -1310,14 +1414,17 @@ func finalize(facts *Facts) {
 		facts.Result, facts.NextRequiredAction = ResultBlocked, ResultBlocked
 	case observedPending:
 		facts.Result, facts.NextRequiredAction = ResultBlocked, machinecontract.ActionReviewObservedEvidence
-	case evidence:
+	// Evidence collection can run independently. Publishing a Database Volume
+	// binds the Code preimage, so an accepted snapshot waits for Code authoring.
+	case evidence && !(facts.DatabaseCognition.NextAction == machinecontract.DatabaseCognitionActionBootstrapVolume &&
+		authoring && !facts.CodeReadyForDatabaseBootstrap()):
 		facts.Result = ResultEvidenceRequired
 		facts.NextRequiredAction = facts.DatabaseCognition.NextAction
 		if facts.NextRequiredAction == "" || facts.NextRequiredAction == machinecontract.DatabaseCognitionActionNoActionRequired {
 			facts.NextRequiredAction = machinecontract.DatabaseCognitionActionSnapshotOrRepair
 		}
 	case authoring:
-		facts.Result, facts.NextRequiredAction = ResultAuthoringRequired, ResultAuthoringRequired
+		facts.Result, facts.NextRequiredAction = ResultAuthoringRequired, machinecontract.ActionCallNoArgumentMaintainForCurrentMachineBatch
 	default:
 		facts.Result, facts.NextRequiredAction = ResultAligned, "none"
 	}

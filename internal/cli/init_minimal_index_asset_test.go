@@ -235,7 +235,7 @@ func TestInitMaterializesVolumeFirstAssetsWithoutDatabaseCognition(
 	instructions := strings.Join(renderedGuide.Instructions, "\n")
 	for _, want := range []string{"EG7T", "code:path/to/file", "database://source/namespace/table",
 		machinecontract.NumericText().SQuotaDefaultCompact, "call no-argument aoci_maintain", "remaining nonzero",
-		"commands.verify, commands.check (the aggregate Check), and commands.guide in that order"} {
+		"its terminal_proof carries the verdict commands.verify, commands.check (the aggregate Check), and commands.guide would compute"} {
 		if !strings.Contains(instructions, want) {
 			t.Fatalf("首次Guide未自动交付作者化合同 %q:\n%s", want, instructions)
 		}
@@ -372,5 +372,10 @@ func TestVolumeGuideRoutesUnusableMetaWithoutCodeReplan(t *testing.T) {
 	}
 	if strings.Contains(output.String(), `"check"`) {
 		t.Fatalf("blocked Volumes Guide exposed a terminal Check command:\n%s", output.String())
+	}
+	// The handed Guide command is bound to this binary and repository, as on
+	// every other route (audit G5-08).
+	if strings.Contains(output.String(), `"guide": "aoci index`) || !strings.Contains(output.String(), "--repo") {
+		t.Fatalf("Meta Guide route hands an unbound command:\n%s", output.String())
 	}
 }

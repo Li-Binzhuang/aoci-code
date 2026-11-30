@@ -22,6 +22,18 @@ import (
 )
 
 func BuildPlan(root string, assessment Assessment, set *cognition.Set, objectLimit, evidenceByteLimit int) (Plan, error) {
+	plan, err := PreparePlan(root, assessment, set, objectLimit, evidenceByteLimit)
+	if err != nil {
+		return Plan{}, err
+	}
+	if err := PublishPlan(root, plan); err != nil {
+		return Plan{}, err
+	}
+	return plan, nil
+}
+
+// PreparePlan binds the current Evidence without issuing a batch receipt.
+func PreparePlan(root string, assessment Assessment, set *cognition.Set, objectLimit, evidenceByteLimit int) (Plan, error) {
 	if assessment.DatabaseVolumeState != cognition.AssetPresent || assessment.DatabaseVolumePath == "" || assessment.DatabaseVolumeSHA256 == "" {
 		return Plan{}, errors.New(machinecontract.DatabaseCognitionVolumeAbsent)
 	}
@@ -78,11 +90,26 @@ func BuildPlan(root string, assessment Assessment, set *cognition.Set, objectLim
 		targets[index].CandidateID = receiptHash("database-cognition-object/v1", batchID, targets[index].ObjectRef, targets[index].SourceID, targets[index].CognitionState, targets[index].EvidenceVersion, targets[index].TableEvidenceSHA256, targets[index].EvidenceRef)
 		selected[index].CandidateID = targets[index].CandidateID
 	}
-	receipt := Receipt{Version: machinecontract.DatabaseCognitionCandidateVersion, BatchID: batchID, DatabaseVolumePath: assessment.DatabaseVolumePath, DatabaseVolumeSHA256: assessment.DatabaseVolumeSHA256, Targets: targets}
-	if err := SaveReceipt(root, receipt); err != nil {
-		return Plan{}, err
+	return Plan{Version: machinecontract.DatabaseCognitionCandidateVersion, BatchID: batchID, DatabaseVolumePath: assessment.DatabaseVolumePath, DatabaseVolumeSHA256: assessment.DatabaseVolumeSHA256, TargetCount: len(selected), Remaining: len(actionable) - len(selected), EvidenceBytes: totalBytes, Candidates: selected, NextAction: machinecontract.DatabaseCognitionActionAuthorCompleteBatch}, nil
+}
+
+// PublishPlan issues the receipt for the selected candidates.
+func PublishPlan(root string, plan Plan) error {
+	if len(plan.Candidates) == 0 {
+		return nil
 	}
-	return Plan{Version: receipt.Version, BatchID: batchID, DatabaseVolumePath: receipt.DatabaseVolumePath, DatabaseVolumeSHA256: receipt.DatabaseVolumeSHA256, TargetCount: len(selected), Remaining: len(actionable) - len(selected), EvidenceBytes: totalBytes, Candidates: selected, NextAction: machinecontract.DatabaseCognitionActionAuthorCompleteBatch}, nil
+	targets := make([]ReceiptTarget, 0, len(plan.Candidates))
+	for _, candidate := range plan.Candidates {
+		targets = append(targets, candidate.ReceiptTarget)
+	}
+	return SaveReceipt(root, Receipt{Version: plan.Version, BatchID: plan.BatchID, DatabaseVolumePath: plan.DatabaseVolumePath,
+		DatabaseVolumeSHA256: plan.DatabaseVolumeSHA256, Targets: targets})
+}
+
+type loadedSnapshot struct {
+	manifest dbevidence.SourceManifest
+	snapshot dbevidence.Snapshot
+	ok       bool
 }
 
 func ValidateSubmission(root string, sources []dbevidence.SourceConfig, batchID string, submissions []Submission) (Receipt, error) {
@@ -91,11 +118,38 @@ func ValidateSubmission(root string, sources []dbevidence.SourceConfig, batchID 
 		return Receipt{}, err
 	}
 	if len(submissions) != len(receipt.Targets) {
-		return Receipt{}, fmt.Errorf("database_candidate_batch_incomplete")
-	}
-	configured := map[string]dbevidence.SourceConfig{}
-	for _, source := range sources {
-		configured[source.SourceID] = source
+		issued := make(map[string]ReceiptTarget, len(receipt.Targets))
+		for _, target := range receipt.Targets {
+			issued[target.ObjectRef] = target
+		}
+		seen := make(map[string]bool, len(submissions))
+		for _, item := range submissions {
+			if item.ObjectRef == "" || item.CandidateID == "" || seen[item.ObjectRef] {
+				return Receipt{}, fmt.Errorf("database_candidate_duplicate_or_invalid")
+			}
+			target, ok := issued[item.ObjectRef]
+			if !ok || item.CandidateID != target.CandidateID {
+				return Receipt{}, fmt.Errorf("database_candidate_batch_mismatch")
+			}
+			seen[item.ObjectRef] = true
+		}
+		if err := validateReceiptEvidence(root, sources, receipt); err != nil {
+			return Receipt{}, err
+		}
+		missing := make([]ReceiptTarget, 0, len(receipt.Targets)-len(seen))
+		for _, target := range receipt.Targets {
+			if !seen[target.ObjectRef] {
+				missing = append(missing, target)
+			}
+		}
+		return Receipt{}, &SubmissionError{
+			Code:                 "database_candidate_batch_incomplete",
+			DatabaseVolumePath:   receipt.DatabaseVolumePath,
+			DatabaseVolumeSHA256: receipt.DatabaseVolumeSHA256,
+			ExpectedCount:        len(receipt.Targets),
+			ActualCount:          len(submissions),
+			MissingTargets:       missing,
+		}
 	}
 	submitted := map[string]string{}
 	for _, item := range submissions {
@@ -108,16 +162,43 @@ func ValidateSubmission(root string, sources []dbevidence.SourceConfig, batchID 
 		if submitted[target.ObjectRef] != target.CandidateID {
 			return Receipt{}, fmt.Errorf("database_candidate_batch_mismatch")
 		}
+	}
+	if err := validateReceiptEvidence(root, sources, receipt); err != nil {
+		return Receipt{}, err
+	}
+	return receipt, nil
+}
+
+func validateReceiptEvidence(root string, sources []dbevidence.SourceConfig, receipt Receipt) error {
+	configured := map[string]dbevidence.SourceConfig{}
+	for _, source := range sources {
+		configured[source.SourceID] = source
+	}
+	acceptance := loadSnapshotAcceptance(root)
+	snapshots := map[string]loadedSnapshot{}
+	for _, target := range receipt.Targets {
 		source, ok := configured[target.SourceID]
 		if !ok || !source.Enabled {
-			return Receipt{}, fmt.Errorf("database_candidate_source_unavailable")
+			return fmt.Errorf("database_candidate_source_unavailable")
 		}
-		manifest, snapshot, exists, loadErr := dbevidence.LoadSnapshot(root, target.SourceID)
-		if loadErr != nil || !exists {
-			return Receipt{}, fmt.Errorf("database_candidate_evidence_invalid_or_unavailable")
+		// One snapshot load per source, not per target: a batch of B targets
+		// over T tables reloaded and rehashed the snapshot B times (audit
+		// G6-10).
+		loaded, cached := snapshots[target.SourceID]
+		if !cached {
+			manifest, snapshot, exists, loadErr := dbevidence.LoadSnapshot(root, target.SourceID)
+			loaded = loadedSnapshot{manifest: manifest, snapshot: snapshot, ok: loadErr == nil && exists}
+			snapshots[target.SourceID] = loaded
 		}
+		if !loaded.ok {
+			return fmt.Errorf("database_candidate_evidence_invalid_or_unavailable")
+		}
+		manifest, snapshot := loaded.manifest, loaded.snapshot
 		if !dbevidence.SourceConfigMatchesManifest(source, manifest) {
-			return Receipt{}, fmt.Errorf("database_candidate_source_selection_changed")
+			return fmt.Errorf("database_candidate_source_selection_changed")
+		}
+		if _, code := acceptance.refusal(target.SourceID, snapshot.SourceSnapshotSHA256); code != "" {
+			return fmt.Errorf("database_candidate_evidence_not_accepted")
 		}
 		matched := false
 		for _, record := range snapshot.Tables {
@@ -125,19 +206,19 @@ func ValidateSubmission(root string, sources []dbevidence.SourceConfig, batchID 
 				continue
 			}
 			if snapshot.EvidenceVersion != target.EvidenceVersion || record.TableEvidenceSHA256 != target.TableEvidenceSHA256 || record.EvidenceRef != target.EvidenceRef {
-				return Receipt{}, fmt.Errorf("database_candidate_evidence_stale")
+				return fmt.Errorf("database_candidate_evidence_stale")
 			}
 			if _, err := dbevidence.LoadTableEvidence(root, record); err != nil {
-				return Receipt{}, fmt.Errorf("database_candidate_evidence_invalid")
+				return fmt.Errorf("database_candidate_evidence_invalid")
 			}
 			matched = true
 			break
 		}
 		if !matched {
-			return Receipt{}, fmt.Errorf("database_candidate_object_missing")
+			return fmt.Errorf("database_candidate_object_missing")
 		}
 	}
-	return receipt, nil
+	return nil
 }
 
 func SaveReceipt(root string, receipt Receipt) error {

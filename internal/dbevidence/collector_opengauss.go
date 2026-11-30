@@ -3,6 +3,7 @@ package dbevidence
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -73,7 +74,7 @@ func openGaussRejectUnsupported(ctx context.Context, tx *sql.Tx, source SourceCo
 			return err
 		}
 		if Included(source, namespace, tableName) {
-			return &unsupportedCatalogFeature{feature: feature}
+			return &unsupportedCatalogFeature{feature: feature, objectName: catalogObjectName{namespace: namespace, table: tableName}}
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -94,7 +95,7 @@ func openGaussRejectUnsupported(ctx context.Context, tx *sql.Tx, source SourceCo
 			if partType == "s" {
 				feature = "subpartition"
 			}
-			return &unsupportedCatalogFeature{feature: feature}
+			return &unsupportedCatalogFeature{feature: feature, objectName: catalogObjectName{namespace: namespace, table: tableName}}
 		}
 	}
 	return partitionRows.Err()
@@ -179,7 +180,7 @@ func openGaussKeys(ctx context.Context, tx *sql.Tx, _ SourceConfig, tables map[s
 		if table == nil {
 			continue
 		}
-		ordinals, err := catalogVectorOrdinals(vector)
+		ordinals, err := catalogColumnVector(vector, catalogObjectName{namespace: namespace, table: tableName, member: constraintName})
 		if err != nil {
 			return err
 		}
@@ -246,7 +247,8 @@ func openGaussForeignKeys(ctx context.Context, tx *sql.Tx, source SourceConfig, 
 		if !exists || localOrdinal != localAttnum {
 			return fmt.Errorf("foreign key %s references unknown local column %s", name, column)
 		}
-		localOrdinals, err := catalogVectorOrdinals(localVector)
+		object := catalogObjectName{namespace: namespace, table: tableName, member: name}
+		localOrdinals, err := catalogColumnVector(localVector, object)
 		if err != nil {
 			return err
 		}
@@ -254,8 +256,12 @@ func openGaussForeignKeys(ctx context.Context, tx *sql.Tx, source SourceConfig, 
 		if !exists {
 			return fmt.Errorf("foreign key %s has inconsistent local catalog vector", name)
 		}
-		refOrdinals, err := catalogVectorOrdinals(refVector)
+		refOrdinals, err := catalogColumnVector(refVector, object)
 		if err != nil {
+			var unsupported *unsupportedCatalogFeature
+			if errors.As(err, &unsupported) {
+				return err
+			}
 			return fmt.Errorf("foreign key %s has inconsistent referenced catalog vector", name)
 		}
 		refPosition, exists := positionInCatalogVector(refOrdinals, refAttnum)
@@ -341,25 +347,25 @@ func openGaussIndexes(ctx context.Context, tx *sql.Tx, _ SourceConfig, tables ma
 		if table == nil {
 			continue
 		}
+		object := catalogObjectName{namespace: namespace, table: tableName, member: name}
 		if keyCount != totalCount {
-			return &unsupportedCatalogFeature{feature: "included_index_columns"}
+			return &unsupportedCatalogFeature{feature: "included_index_columns", objectName: object}
 		}
 		if !usable || !valid || !ready || exclusion || !immediate {
-			return &unsupportedCatalogFeature{feature: "index_state"}
+			return &unsupportedCatalogFeature{feature: "index_state", objectName: object}
 		}
-		if strings.Contains(strings.ToUpper(definition), " LOCAL") || strings.Contains(strings.ToUpper(definition), " GLOBAL") {
-			return &unsupportedCatalogFeature{feature: "partition_index"}
+		if openGaussPartitionIndexDefinition(definition) {
+			return &unsupportedCatalogFeature{feature: "partition_index", objectName: object}
 		}
-		if strings.Contains(strings.ToUpper(definition), " NULLS ") {
-			return &unsupportedCatalogFeature{feature: "index_null_order"}
-		}
-		ordinals, err := catalogVectorOrdinals(vector)
+		// NULL placement is judged from indoption below, never from the DDL
+		// text, which also matched an explicit, representable ASC NULLS LAST.
+		ordinals, err := catalogColumnVector(vector, object)
 		if err != nil {
 			return err
 		}
 		for _, ordinal := range ordinals {
 			if ordinal == 0 {
-				return &unsupportedCatalogFeature{feature: "expression_index"}
+				return &unsupportedCatalogFeature{feature: "expression_index", objectName: object}
 			}
 		}
 		options, err := catalogVectorOrdinals(optionVector)
@@ -372,7 +378,7 @@ func openGaussIndexes(ctx context.Context, tx *sql.Tx, _ SourceConfig, tables ma
 			// represented by Evidence v1, even when pg_get_indexdef omits the
 			// spelling that produced the catalog bits.
 			if option != 0 && option != 3 {
-				return &unsupportedCatalogFeature{feature: "index_null_order"}
+				return &unsupportedCatalogFeature{feature: "index_null_order", objectName: object}
 			}
 		}
 		if !column.Valid {
@@ -427,6 +433,24 @@ func catalogVectorOrdinals(value string) ([]int, error) {
 	return result, nil
 }
 
+// catalogColumnVector parses a vector of column ordinals. A column named
+// twice cannot be placed by its first position, which silently dropped the
+// repeat from an index or key, so it fails closed (audit G6-07).
+func catalogColumnVector(value string, object catalogObjectName) ([]int, error) {
+	ordinals, err := catalogVectorOrdinals(value)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[int]bool{}
+	for _, ordinal := range ordinals {
+		if seen[ordinal] {
+			return nil, &unsupportedCatalogFeature{feature: "repeated_column", objectName: object}
+		}
+		seen[ordinal] = true
+	}
+	return ordinals, nil
+}
+
 func ordinalForColumn(table *TableEvidence, column string) (int, bool) {
 	for _, candidate := range table.Columns {
 		if candidate.Name == column {
@@ -443,4 +467,14 @@ func positionInCatalogVector(vector []int, ordinal int) (int, bool) {
 		}
 	}
 	return 0, false
+}
+
+// openGaussPartitionLocality finds the LOCAL or GLOBAL clause openGauss
+// appends after an index's column list. A plain substring test matched any
+// name that starts with those words, so a table named locale or
+// global_settings refused the whole source (audit G6-01).
+var openGaussPartitionLocality = regexp.MustCompile(`(?i)\)\s+(TABLESPACE\s+\S+\s+)?(LOCAL|GLOBAL)\b`)
+
+func openGaussPartitionIndexDefinition(definition string) bool {
+	return openGaussPartitionLocality.MatchString(definition)
 }

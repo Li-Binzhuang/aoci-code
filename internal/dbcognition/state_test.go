@@ -1,6 +1,7 @@
 package dbcognition
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -94,6 +95,19 @@ func TestAcceptedEvidenceRoutesAbsentDatabaseVolumeToIndependentBootstrap(t *tes
 		assessment.NextAction != machinecontract.DatabaseCognitionActionBootstrapVolume || assessment.EvidenceTableCount != 1 {
 		t.Fatalf("accepted Evidence did not route to independent Database Bootstrap: %#v", assessment)
 	}
+
+	// Without a Volume a disabled source governs nothing: it neither blocks
+	// the due bootstrap nor, alone, creates debt (audit G6-03).
+	staging := sources[0]
+	staging.SourceID, staging.Enabled = "staging", false
+	withDisabled := Assess(root, append(append([]dbevidence.SourceConfig{}, sources...), staging), set, baseline.NewBaseline(nil))
+	if withDisabled.BlockingSourceCount != 0 || withDisabled.NextAction != machinecontract.DatabaseCognitionActionBootstrapVolume {
+		t.Fatalf("a disabled source blocked the bootstrap: %#v", withDisabled)
+	}
+	onlyDisabled := Assess(root, []dbevidence.SourceConfig{staging}, set, baseline.NewBaseline(nil))
+	if !onlyDisabled.CognitionCurrent || onlyDisabled.BlockingSourceCount != 0 || onlyDisabled.NextAction != machinecontract.DatabaseCognitionActionNoConfiguration {
+		t.Fatalf("a lone disabled source created Database debt: %#v", onlyDisabled)
+	}
 }
 
 func TestEvidenceUnavailableInvalidAndDisabledRemainDistinct(t *testing.T) {
@@ -132,6 +146,25 @@ func TestEvidenceBlockerSummaryCountsObjectsNotSources(t *testing.T) {
 	assessment := Assess(root, sources, loadFixtureSet(t, root), baseline.NewBaseline(nil))
 	if assessment.BlockingSourceCount != 1 || assessment.Summary.EvidenceUnavailable != 2 || len(assessment.Items) != 2 {
 		t.Fatalf("source and object state units were mixed: %#v", assessment)
+	}
+}
+
+func TestDisabledSourceBlocksOnlyForItsFormalEntries(t *testing.T) {
+	root, sources := databaseFixture(t, []string{"users"}, nil)
+	disabled := sources[0]
+	disabled.SourceID, disabled.Enabled = "deactivated", false
+	sources = append(sources, disabled)
+	state := baseline.NewBaseline(nil)
+	assessment := Assess(root, sources, loadFixtureSet(t, root), state)
+	if assessment.BlockingSourceCount != 0 || assessment.Summary.Missing != 1 ||
+		assessment.Sources[0].State != machinecontract.DatabaseCognitionSourceDisabled {
+		t.Fatalf("unused disabled source must stay visible without blocking: %+v", assessment)
+	}
+	writeDatabaseVolume(t, root, []string{"users", "another"})
+	sources[0].Enabled = false
+	assessment = Assess(root, sources, loadFixtureSet(t, root), state)
+	if assessment.CognitionCurrent || assessment.BlockingSourceCount != 1 || assessment.Summary.SourceDisabled != 2 {
+		t.Fatalf("only the disabled source with Entries must block, once: %+v", assessment)
 	}
 }
 
@@ -188,8 +221,15 @@ func TestCandidatePlanIsCompleteDeterministicAndEvidenceBound(t *testing.T) {
 	if _, err := ValidateSubmission(root, sources, first.BatchID, submissions); err != nil {
 		t.Fatalf("order-independent complete submission failed: %v", err)
 	}
-	if _, err := ValidateSubmission(root, sources, first.BatchID, submissions[:1]); err == nil {
+	_, err = ValidateSubmission(root, sources, first.BatchID, submissions[:1])
+	if err == nil {
 		t.Fatal("partial batch was accepted")
+	}
+	var dbSubErr *SubmissionError
+	if !errors.As(err, &dbSubErr) || dbSubErr.Code != "database_candidate_batch_incomplete" ||
+		dbSubErr.ExpectedCount != 2 || dbSubErr.ActualCount != 1 ||
+		len(dbSubErr.MissingTargets) != 1 || dbSubErr.MissingTargets[0].ObjectRef != first.Candidates[0].ObjectRef {
+		t.Fatalf("partial database batch must return structured missing target evidence: err=%v structured=%+v", err, dbSubErr)
 	}
 
 	changed := fixtureTable(first.Candidates[0].ObjectRef)
@@ -197,6 +237,9 @@ func TestCandidatePlanIsCompleteDeterministicAndEvidenceBound(t *testing.T) {
 	other := fixtureTable(first.Candidates[1].ObjectRef)
 	third := fixtureTable("database://primary/public/users")
 	writeEvidence(t, root, []dbevidence.TableEvidence{changed, other, third})
+	if _, err := ValidateSubmission(root, sources, first.BatchID, submissions[:1]); err == nil || !strings.Contains(err.Error(), "stale") {
+		t.Fatalf("changed target Evidence with partial submission must return stale, got %v", err)
+	}
 	if _, err := ValidateSubmission(root, sources, first.BatchID, submissions); err == nil || !strings.Contains(err.Error(), "stale") {
 		t.Fatalf("changed target Evidence did not invalidate the receipt: %v", err)
 	}
@@ -325,6 +368,11 @@ func writeEvidence(t testing.TB, root string, tables []dbevidence.TableEvidence)
 		t.Fatal(err)
 	}
 	if err := dbevidence.WriteSnapshot(root, manifest, snapshot, files); err != nil {
+		t.Fatal(err)
+	}
+	// database snapshot is followed by database baseline accept: every reader
+	// requires the accepted snapshot.
+	if err := dbevidence.AcceptSnapshot(root, snapshot, snapshot.SourceSnapshotSHA256); err != nil {
 		t.Fatal(err)
 	}
 }

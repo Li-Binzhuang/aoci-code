@@ -12,6 +12,9 @@ const (
 // domain status projections so every ordinary Maintain route uses one token.
 const ActionCallNoArgumentMaintainForCurrentMachineBatch = "call_no_argument_aoci_maintain_for_current_machine_batch"
 
+// MaintainReasonSnapshotChanged identifies a reload that exhausted its attempts.
+const MaintainReasonSnapshotChanged = "maintain_snapshot_changed"
+
 // A blocked Volumes Maintain names the blocker the Host must clear in
 // next_action. Until v0.1.0-rc21 every blocked arm answered the orphan token,
 // so a Host acting on it tried to remove orphans that did not exist (#147).
@@ -142,6 +145,7 @@ const (
 	StrictAttestationNotProvided = "not_provided"
 
 	StrictAttestationReasonNotProvided              = "not_provided"
+	StrictAttestationReasonStalePreCompaction       = "stale_pre_compaction_delivery"
 	StrictAttestationReasonEnvelopeIdentityMismatch = "attestation_envelope_identity_mismatch"
 	StrictAttestationReasonAnswerCountMismatch      = "challenge_answer_count_mismatch"
 	StrictAttestationReasonOrdinalOrderMismatch     = "ordinal_order_mismatch"
@@ -251,6 +255,7 @@ func CognitionStateV2LevelStates() []string {
 func StrictAttestationFailureReasons() []string {
 	return []string{
 		StrictAttestationReasonNotProvided,
+		StrictAttestationReasonStalePreCompaction,
 		StrictAttestationReasonEnvelopeIdentityMismatch,
 		StrictAttestationReasonAnswerCountMismatch,
 		StrictAttestationReasonOrdinalOrderMismatch,

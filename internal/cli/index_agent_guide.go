@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"github.com/aoci-spec/aoci-code/internal/cognitiontxn"
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/aoci-spec/aoci-code/internal/authoringcontract"
@@ -78,6 +77,7 @@ type agentGuideCommands struct {
 	// next_commands; {source} is each source the instruction names.
 	DatabaseSnapshot       string `json:"database_snapshot,omitempty"`
 	DatabaseBaselineAccept string `json:"database_baseline_accept,omitempty"`
+	DatabaseBootstrap      string `json:"database_bootstrap,omitempty"`
 }
 
 type volumeAgentGuide struct {
@@ -162,7 +162,7 @@ func newIndexAgentGuideCmd() *cobra.Command {
 			if cognitionErr != nil {
 				if set != nil && set.LayoutMode == cognition.LayoutVolumesV1 {
 					if stop := volumeMetaDictionaryStop(cognitionErr); stop != nil {
-						return writeVolumeMetaBlockedGuide(cmd, agentName, stop)
+						return writeVolumeMetaBlockedGuide(cmd, repoRoot, agentName, stop)
 					}
 				}
 				return &ExitError{Code: ExitConfig, Err: cognitionErr}
@@ -230,13 +230,14 @@ func buildVolumeAgentGuide(root string, cfg *config.Config, set *cognition.Set, 
 		guide.Instructions = append(instructions, guide.Instructions...)
 		applyVolumeBlockedRemediation(&guide, facts, root)
 	}
-	if facts.Result == volumegovernance.ResultEvidenceRequired {
-		// The stage named what it needs and stopped there; it now names the
-		// commands and the sources that owe Evidence, as Maintain does.
+	if bootstrap, sources := facts.DatabaseEvidenceRemediation(); bootstrap {
+		guide.Commands.DatabaseBootstrap = "aoci " + machinecontract.RemediationCommandDatabaseBootstrap
+		guide.Instructions = append(guide.Instructions, cliMessage("governance.next.bootstrap_database_cognition"))
+	} else if len(sources) > 0 {
 		guide.Commands.DatabaseSnapshot = "aoci " + machinecontract.RemediationCommandDatabaseSnapshot
 		guide.Commands.DatabaseBaselineAccept = "aoci " + machinecontract.RemediationCommandDatabaseBaselineAccept
 		guide.Instructions = append(guide.Instructions, cliMessage("guide.volumes_instruction_evidence",
-			strings.Join(sourcesOwingEvidence(facts), ", ")))
+			strings.Join(sources, ", ")))
 	}
 	if facts.Result == volumegovernance.ResultAuthoringRequired && len(facts.AffectedDomains) > 0 {
 		guide.Commands.Check = "aoci check --json"
@@ -262,10 +263,14 @@ func buildVolumeAgentGuide(root string, cfg *config.Config, set *cognition.Set, 
 		guide.Batch = &volumeGuideBatch{TotalTargets: total, MaxEntries: batchLimit,
 			TransportBudgetBytes: cfg.MaintainTransportBudget(),
 			Included:             included, Remaining: total - included, ContinuationRequired: total > included,
-			NextAction: machinecontract.ActionCallNoArgumentMaintainForCurrentMachineBatch}
-		guide.NextAction = guide.Batch.NextAction
+			NextAction: facts.NextRequiredAction}
 		budget := cfg.EffectiveCognitionBudget()
-		contract, contractErr := authoringcontract.BuildWithBudget(set.Meta.Raw, facts.AffectedDomains, textassets.ActiveLocale(), &budget)
+		domains := facts.AffectedDomains
+		if !facts.Database.Enabled {
+			// The absent Volume can owe Bootstrap, but has no table batch yet.
+			domains = []string{cognition.ScopeCode}
+		}
+		contract, contractErr := authoringcontract.BuildWithBudget(set.Meta.Raw, domains, textassets.ActiveLocale(), &budget)
 		if contractErr != nil {
 			return nil, &ExitError{Code: ExitInvalid, Err: contractErr}
 		}
@@ -289,28 +294,6 @@ func buildVolumeAgentGuide(root string, cfg *config.Config, set *cognition.Set, 
 // command — the dead end of issue #8, while the Legacy Guide has carried a
 // baseline_first stage with exactly this remediation all along. The stage stays
 // "blocked"; the stop facts, the scan command, and the instructions are additive.
-// sourcesOwingEvidence lists the declared sources whose Evidence is missing
-// or unusable, the ones a snapshot and its acceptance would clear.
-func sourcesOwingEvidence(facts *volumegovernance.Facts) []string {
-	sources := []string{}
-	for _, source := range facts.DatabaseCognition.Sources {
-		if source.State == machinecontract.DatabaseCognitionEvidenceUnavailable || source.State == machinecontract.DatabaseCognitionEvidenceInvalid {
-			sources = append(sources, source.SourceID)
-		}
-	}
-	for _, finding := range facts.Findings {
-		if strings.HasPrefix(finding.Code, "database_evidence") || strings.Contains(finding.Code, "evidence_unavailable") {
-			if id := strings.TrimPrefix(finding.Target, "source:"); id != "" && !slices.Contains(sources, id) {
-				sources = append(sources, id)
-			}
-		}
-	}
-	if len(sources) == 0 {
-		sources = append(sources, "{source}")
-	}
-	return sources
-}
-
 func applyVolumeBlockedRemediation(guide *volumeAgentGuide, facts *volumegovernance.Facts, root string) {
 	baselineMissing, scopeChange, observedPending, budgetExceeded, recoveryPending := false, false, false, false, false
 	for _, finding := range facts.Findings {
@@ -451,12 +434,17 @@ func volumeMetaDictionaryStop(err error) *volumeGuideStopFacts {
 	return nil
 }
 
-func writeVolumeMetaBlockedGuide(cmd *cobra.Command, agent string, stop *volumeGuideStopFacts) error {
+func writeVolumeMetaBlockedGuide(cmd *cobra.Command, root, agent string, stop *volumeGuideStopFacts) error {
 	guide := volumeAgentGuide{
 		Version: agentGuideVersion, Agent: agent, Mode: "governance", Stage: volumegovernance.ResultBlocked,
 		Complete: false, NextAction: "repair_meta_tag_dictionary", ExecutableTargets: 0,
 		AffectedDomains: []string{cognition.ScopeMeta}, Findings: []volumegovernance.Finding{},
 		Instructions: []string{stop.SafeNextAction}, Commands: agentGuideCommands{Guide: "aoci index agent guide --agent " + agent + " --json"}, Stop: stop,
+	}
+	// Bound like every other Guide: the handed command carries the binary
+	// and --repo (audit G5-08).
+	if err := finalizeVolumeAgentGuideRuntimeContract(&guide, root); err != nil {
+		return &ExitError{Code: ExitConfig, Err: err}
 	}
 	if flagJSON {
 		encoder := json.NewEncoder(cmd.OutOrStdout())

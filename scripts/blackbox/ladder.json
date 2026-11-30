@@ -13,9 +13,9 @@
     "make verify"
    ],
    "last_verified": {
-    "version": "v0.2.0-rc2",
-    "date": "2026-11-18",
-    "evidence": ".aoci/dev-tools/make-verify-020rc2.txt (make fast constituents inside make verify on the rc2 cut tree, build/aoci-rc2)"
+    "version": "v0.2.0-rc7",
+    "date": "2026-11-29",
+    "evidence": "c594ff9 and the cut: passed"
    }
   },
   {
@@ -31,9 +31,9 @@
     "make verify"
    ],
    "last_verified": {
-    "version": "v0.2.0-rc3",
-    "date": "2026-11-20",
-    "evidence": ".aoci/dev-tools/make-verify-020rc3.txt (f7f659f: make full constituents green, conformance 62/0, scenarios 107/0, axis-self 80/0; lifecycle 81 PASS/2 CHAR/1 FAIL, the database group only, local Docker daemon down; CI full-confidence 44721679241 ran the database groups green)"
+    "version": "v0.2.0-rc7",
+    "date": "2026-11-29",
+    "evidence": ".aoci/dev-tools/make-verify-020rc7.txt (c594ff9: make full constituents green, conformance 62/0, scenarios 110/0, lifecycle 98 PASS/2 CHAR/0 FAIL with the database group, axis-self 80/0)"
    }
   },
   {
@@ -50,9 +50,9 @@
     "make verify"
    ],
    "last_verified": {
-    "version": "v0.2.0-rc2",
-    "date": "2026-11-18",
-    "evidence": ".aoci/dev-tools/make-verify-020rc2.txt (62 passed, 0 failed, aligned tree)"
+    "version": "v0.2.0-rc7",
+    "date": "2026-11-29",
+    "evidence": ".aoci/dev-tools/make-verify-020rc7.txt (inside make verify at c594ff9: 62 passed, 0 failed)"
    }
   },
   {
@@ -70,9 +70,9 @@
     "make verify"
    ],
    "last_verified": {
-    "version": "v0.2.0-rc2",
-    "date": "2026-11-18",
-    "evidence": ".aoci/dev-tools/make-verify-020rc2.txt (101 PASS, B6 repeated removal on both routes)"
+    "version": "v0.2.0-rc7",
+    "date": "2026-11-29",
+    "evidence": ".aoci/dev-tools/make-verify-020rc7.txt (inside make verify at c594ff9: 110 PASS, 0 CHARACTERIZED, 0 FAIL)"
    }
   },
   {
@@ -82,14 +82,13 @@
    "proves": "Init-to-realignment lifecycles on the frozen fixtures",
    "preconditions": [],
    "runs_in": [
-    "ci.yml",
     "full-confidence.yml",
     "make verify"
    ],
    "last_verified": {
-    "version": "v0.2.0-rc2",
-    "date": "2026-11-18",
-    "evidence": ".aoci/dev-tools/make-verify-020rc2.txt (97 PASS, 2 CHAR)"
+    "version": "v0.2.0-rc7",
+    "date": "2026-11-29",
+    "evidence": ".aoci/dev-tools/make-verify-020rc7.txt (inside make verify at c594ff9: 98 PASS, 2 CHAR, 0 FAIL)"
    }
   },
   {
@@ -105,9 +104,9 @@
     "make verify"
    ],
    "last_verified": {
-    "version": "v0.2.0-rc2",
-    "date": "2026-11-18",
-    "evidence": ".aoci/dev-tools/make-verify-020rc2.txt (database suite inside make verify, Docker running)"
+    "version": "v0.2.0-rc7",
+    "date": "2026-11-29",
+    "evidence": ".aoci/dev-tools/make-verify-020rc7.txt (inside make verify at c594ff9, database group included, MySQL)"
    }
   },
   {
@@ -133,9 +132,9 @@
    ],
    "runs_in": [],
    "last_verified": {
-    "version": "v0.2.0-rc3",
-    "date": "2026-11-20",
-    "evidence": ".aoci/dev-tools/axis-020rc3-release.txt (released v0.2.0-rc3 binary, sha256 7f034d99…, over v0.2.0-rc2 and v0.2.0-rc3: 160 passed, 0 failed)"
+    "version": "v0.2.0-rc7",
+    "date": "2026-11-29",
+    "evidence": ".aoci/dev-tools/axis-released-020rc7.txt (released 0.2.0-rc7 over v0.2.0-rc6,v0.2.0-rc7: 160 passed, 0 failed)"
    }
   },
   {
@@ -151,9 +150,9 @@
     "full-confidence.yml"
    ],
    "last_verified": {
-    "version": "v0.2.0-rc3",
-    "date": "2026-11-20",
-    "evidence": ".aoci/dev-tools/axis-full-020rc3.txt (build/aoci-rc3 over every release: 2160 passed, 0 failed, v0.2.0-rc3 pending publication)"
+    "version": "v0.2.0-rc7",
+    "date": "2026-11-29",
+    "evidence": "full-confidence push run 46196639745 at c594ff9 (axis over the three most recent releases): success; axis-self 80/0 inside make verify"
    }
   },
   {
@@ -169,9 +168,9 @@
     "release-rehearsal.yml"
    ],
    "last_verified": {
-    "version": "v0.2.0-rc3",
-    "date": "2026-11-20",
-    "evidence": ".aoci/dev-tools/axis-self-020rc3.txt (make axis-self BUILD_BIN=build/aoci-rc3: 80 passed, 0 failed)"
+    "version": "v0.2.0-rc7",
+    "date": "2026-11-29",
+    "evidence": ".aoci/dev-tools/make-verify-020rc7.txt (make axis-self inside make verify at c594ff9: 80 passed, 0 failed)"
    }
   },
   {
@@ -185,9 +184,9 @@
    ],
    "runs_in": [],
    "last_verified": {
-    "version": "v0.2.0-rc3",
-    "date": "2026-11-20",
-    "evidence": ".aoci/dev-tools/realrepo-RuoYi-rc3.txt, realrepo-excalidraw-rc3.txt, realrepo-excalidraw-concurrent-rc3.txt, realrepo-excalidraw-alone-rc3.txt (build/aoci-rc3, parallel default: RuoYi first build 7 rounds (rc2 15), excalidraw 10; three concurrent sessions 10 rounds 55 s, one session 20 rounds 107 s; 0 over-budget rounds, all aligned)"
+    "version": "v0.2.0-rc7",
+    "date": "2026-11-29",
+    "evidence": ".aoci/dev-tools/gates-020rc7/ (build/aoci-rc7v at c594ff9: RuoYi, excalidraw fetch/alone/concurrent all aligned, no over-budget round; RuoYi-Vue-Plus Evidence-before-Code issues Code batches)"
    }
   },
   {
@@ -200,9 +199,9 @@
    ],
    "runs_in": [],
    "last_verified": {
-    "version": "v0.2.0-rc3",
-    "date": "2026-11-20",
-    "evidence": ".aoci/dev-tools/perf-calls-020rc3.txt (build/aoci-rc3, five repositories: totals 0.70/1.07/1.66/2.58/8.41 s against rc2 1.22/1.27/1.94/2.33/11.01 s)"
+    "version": "v0.2.0-rc7",
+    "date": "2026-11-29",
+    "evidence": ".aoci/dev-tools/gates-020rc7/perf.log (five repositories, all calls exit 0)"
    }
   },
   {
@@ -233,9 +232,9 @@
     "full-confidence.yml"
    ],
    "last_verified": {
-    "version": "v0.2.0-rc3",
-    "date": "2026-11-20",
-    "evidence": ".aoci/dev-tools/fuzz-smoke-020rc3.txt (every fuzz target 30 s without a crash)"
+    "version": "v0.2.0-rc7",
+    "date": "2026-11-29",
+    "evidence": ".aoci/dev-tools/gates-020rc7/fuzz.log (every target 30 s, no crash)"
    }
   },
   {
@@ -248,9 +247,9 @@
     "full-confidence.yml"
    ],
    "last_verified": {
-    "version": "v0.2.0-rc3",
-    "date": "2026-11-20",
-    "evidence": ".aoci/dev-tools/coverage-floors-020rc3.txt (13 packages at or above their floors)"
+    "version": "v0.2.0-rc7",
+    "date": "2026-11-29",
+    "evidence": ".aoci/dev-tools/gates-020rc7/coverage.log (13 packages at or above floors)"
    }
   },
   {
@@ -263,9 +262,9 @@
     "full-confidence.yml"
    ],
    "last_verified": {
-    "version": "v0.2.0-rc3",
-    "date": "2026-11-20",
-    "evidence": ".aoci/dev-tools/longrun-020rc3.txt (overall_passed true, build/aoci-rc3)"
+    "version": "v0.2.0-rc7",
+    "date": "2026-11-29",
+    "evidence": ".aoci/dev-tools/gates-020rc7/longrun.log (overall_passed true)"
    }
   },
   {
@@ -280,9 +279,9 @@
     "full-confidence.yml"
    ],
    "last_verified": {
-    "version": "v0.2.0-rc3",
-    "date": "2026-11-20",
-    "evidence": ".aoci/dev-tools/legacy-migration-020rc3.txt (24 passed, 0 failed: en-US and zh-CN, build/aoci-rc3)"
+    "version": "v0.2.0-rc7",
+    "date": "2026-11-29",
+    "evidence": ".aoci/dev-tools/gates-020rc7/legacy.log (24 passed, 0 failed)"
    }
   },
   {
@@ -297,9 +296,9 @@
     "full-confidence.yml"
    ],
    "last_verified": {
-    "version": "v0.2.0-rc2",
-    "date": "2026-11-19",
-    "evidence": ".aoci/dev-tools/bench-compare-1119.txt (42 results on 535d5f9, quiet machine, load average under 2; none slower than the threshold)"
+    "version": "v0.2.0-rc7",
+    "date": "2026-11-29",
+    "evidence": ".aoci/dev-tools/gates-020rc7/bench.log (no warning beyond threshold)"
    }
   },
   {
@@ -314,9 +313,9 @@
     "full-confidence.yml"
    ],
    "last_verified": {
-    "version": "v0.2.0-rc2",
-    "date": "2026-11-18",
-    "evidence": ".aoci/dev-tools/make-verify-020rc2.txt (clean-room-smoke inside make full, build/aoci-rc2)"
+    "version": "v0.2.0-rc7",
+    "date": "2026-11-29",
+    "evidence": ".aoci/dev-tools/make-verify-020rc7.txt (inside make full at c594ff9: passed)"
    }
   },
   {
@@ -331,9 +330,9 @@
     "full-confidence.yml"
    ],
    "last_verified": {
-    "version": "v0.2.0-rc2",
-    "date": "2026-11-18",
-    "evidence": "full-confidence 44121556362 on 85f0386: native-lifecycle macOS and Windows green after rerunning the macos-15 job GitHub cancelled for runner capacity"
+    "version": "v0.2.0-rc4",
+    "date": "2026-11-26",
+    "evidence": "CI full-confidence run 45779681932 at 7a93781: native-lifecycle macos-15, macos-15-intel, windows-latest all success"
    }
   },
   {
@@ -347,9 +346,9 @@
     "ci.yml"
    ],
    "last_verified": {
-    "version": "v0.2.0-rc2",
-    "date": "2026-11-18",
-    "evidence": ".aoci/dev-tools/public-text-020rc2.txt (318 files clean, rc2 cut text)"
+    "version": "v0.2.0-rc7",
+    "date": "2026-11-29",
+    "evidence": "cut draft: safety clean, 348 files"
    }
   },
   {
@@ -381,9 +380,9 @@
     "ci.yml"
    ],
    "last_verified": {
-    "version": "v0.2.0-rc2",
-    "date": "2026-11-18",
-    "evidence": "bash scripts/check-index-quality.sh build/aoci-rc2 after the cut governance: 491 Entries, 10 floors, 0 broken"
+    "version": "v0.2.0-rc7",
+    "date": "2026-11-29",
+    "evidence": "check-index-quality.sh on the cut tree after governance: 502 Entries, 10 floors, 0 broken"
    }
   }
  ]

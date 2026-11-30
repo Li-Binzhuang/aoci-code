@@ -155,8 +155,7 @@ func ValidateSubmission(root, batchID, compositeIdentity, scopePolicyIdentity, c
 		}
 		return Receipt{}, err
 	}
-	if !allowPostimage && (receipt.CompositeIdentity != compositeIdentity || receipt.ScopePolicyIdentity != scopePolicyIdentity ||
-		receipt.CodeVolumePath != codeVolumePath || receipt.CodeVolumeSHA256 != codeVolumeSHA256) {
+	if !allowPostimage && !receiptPreimageCurrent(receipt, compositeIdentity, scopePolicyIdentity, codeVolumePath, codeVolumeSHA256) {
 		return Receipt{}, fmt.Errorf("code_candidate_plan_stale")
 	}
 	if err := matchSubmission(root, receipt, submissions); err != nil {
@@ -165,11 +164,64 @@ func ValidateSubmission(root, batchID, compositeIdentity, scopePolicyIdentity, c
 	return receipt, nil
 }
 
+// ReceiptCurrent verifies that receipt still matches the current Composite,
+// Scope, and Code Volume preimage identities and that every issued target
+// still resolves to a managed regular file with the issued source bytes.
+func ReceiptCurrent(root string, receipt Receipt, compositeIdentity, scopePolicyIdentity, codeVolumePath, codeVolumeSHA256 string) bool {
+	return receiptPreimageCurrent(receipt, compositeIdentity, scopePolicyIdentity, codeVolumePath, codeVolumeSHA256) &&
+		receiptSourcesCurrent(root, receipt)
+}
+
+func receiptPreimageCurrent(receipt Receipt, compositeIdentity, scopePolicyIdentity, codeVolumePath, codeVolumeSHA256 string) bool {
+	return receipt.CompositeIdentity == compositeIdentity &&
+		receipt.ScopePolicyIdentity == scopePolicyIdentity &&
+		receipt.CodeVolumePath == codeVolumePath &&
+		receipt.CodeVolumeSHA256 == codeVolumeSHA256
+}
+
 // matchSubmission is the per-candidate half of a submission check, shared by
 // a single batch and a sibling: every issued target once, each binding exact.
 func matchSubmission(root string, receipt Receipt, submissions []Submission) error {
 	if len(submissions) != len(receipt.Targets) {
-		return fmt.Errorf("code_candidate_batch_incomplete")
+		issued := make(map[string]bool, len(receipt.Targets))
+		for _, target := range receipt.Targets {
+			issued[target.ObjectRef] = true
+		}
+		seen := make(map[string]bool, len(submissions))
+		normalized := make([]Submission, 0, len(submissions))
+		for index, item := range submissions {
+			if item.CandidateIndex == 0 {
+				item.CandidateIndex = index + 1
+			}
+			if item.ObjectRef == "" || item.CandidateID == "" || item.SourceSHA256 == "" || seen[item.ObjectRef] {
+				return fmt.Errorf("code_candidate_duplicate_or_invalid")
+			}
+			if !issued[item.ObjectRef] {
+				return fmt.Errorf("code_candidate_batch_mismatch")
+			}
+			seen[item.ObjectRef] = true
+			normalized = append(normalized, item)
+		}
+		if !receiptSourcesCurrent(root, receipt) {
+			return fmt.Errorf("code_candidate_plan_stale")
+		}
+		issues, used, matched := submissionIssues(receipt, normalized)
+		if !matched {
+			return fmt.Errorf("code_candidate_batch_mismatch")
+		}
+		missing := make([]Target, 0, len(receipt.Targets)-len(used))
+		for _, target := range receipt.Targets {
+			if !used[target.ObjectRef] {
+				missing = append(missing, target)
+			}
+		}
+		return &SubmissionError{
+			Code:           "code_candidate_batch_incomplete",
+			ExpectedCount:  len(receipt.Targets),
+			ActualCount:    len(submissions),
+			MissingTargets: missing,
+			Issues:         issues,
+		}
 	}
 	submitted := map[string]Submission{}
 	for index, item := range submissions {
@@ -181,7 +233,7 @@ func matchSubmission(root string, receipt Receipt, submissions []Submission) err
 		}
 		submitted[item.ObjectRef] = item
 	}
-	issues, matched := submissionIssues(receipt, submissions)
+	issues, _, matched := submissionIssues(receipt, submissions)
 	if !matched {
 		return fmt.Errorf("code_candidate_batch_mismatch")
 	}
@@ -206,12 +258,19 @@ func resolveExactSubmissionReceipt(root, compositeIdentity, scopePolicyIdentity,
 	}
 	var matched Receipt
 	matchCount := 0
+	seen := map[string]bool{}
 	for _, entry := range entries {
 		name := entry.Name()
-		if entry.IsDir() || !strings.HasPrefix(name, "candidate-") || !strings.HasSuffix(name, ".json") {
+		candidateBatchID := ""
+		for _, prefix := range []string{receiptPrefix, legacyReceiptPrefix} {
+			if !entry.IsDir() && strings.HasPrefix(name, prefix) && strings.HasSuffix(name, ".json") {
+				candidateBatchID = strings.TrimSuffix(strings.TrimPrefix(name, prefix), ".json")
+			}
+		}
+		if candidateBatchID == "" || seen[candidateBatchID] {
 			continue
 		}
-		candidateBatchID := strings.TrimSuffix(strings.TrimPrefix(name, "candidate-"), ".json")
+		seen[candidateBatchID] = true
 		receipt, loadErr := LoadReceipt(root, candidateBatchID)
 		if loadErr != nil || receipt.CompositeIdentity != compositeIdentity ||
 			receipt.ScopePolicyIdentity != scopePolicyIdentity || receipt.CodeVolumePath != codeVolumePath ||
@@ -227,12 +286,39 @@ func resolveExactSubmissionReceipt(root, compositeIdentity, scopePolicyIdentity,
 
 func receiptSourcesCurrent(root string, receipt Receipt) bool {
 	for _, target := range receipt.Targets {
+		if !isManagedRegularFile(root, target.Path) {
+			return false
+		}
 		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(target.Path)))
 		if err != nil {
 			return false
 		}
 		digest := sha256.Sum256(data)
 		if hex.EncodeToString(digest[:]) != target.SourceSHA256 {
+			return false
+		}
+	}
+	return true
+}
+
+func isManagedRegularFile(root, relPath string) bool {
+	rel, err := afs.NormalizeRelPath(relPath)
+	if err != nil {
+		return false
+	}
+	parts := strings.Split(rel, "/")
+	current := root
+	for index, part := range parts {
+		current = filepath.Join(current, part)
+		info, statErr := os.Lstat(current)
+		if statErr != nil || info.Mode()&os.ModeSymlink != 0 {
+			return false
+		}
+		if index < len(parts)-1 {
+			if !info.IsDir() {
+				return false
+			}
+		} else if !info.Mode().IsRegular() {
 			return false
 		}
 	}
@@ -257,7 +343,7 @@ func submissionExactlyMatches(receipt Receipt, submissions []Submission) bool {
 	return len(targets) == 0
 }
 
-func submissionIssues(receipt Receipt, submissions []Submission) ([]SubmissionIssue, bool) {
+func submissionIssues(receipt Receipt, submissions []Submission) ([]SubmissionIssue, map[string]bool, bool) {
 	byObject := make(map[string]Target, len(receipt.Targets))
 	byCandidate := make(map[string]Target, len(receipt.Targets))
 	for _, target := range receipt.Targets {
@@ -278,7 +364,7 @@ func submissionIssues(receipt Receipt, submissions []Submission) ([]SubmissionIs
 			pathSourceMatches := item.SourceSHA256 == pathTarget.SourceSHA256
 			candidateSourceMatches := item.SourceSHA256 == candidateTarget.SourceSHA256
 			if pathSourceMatches == candidateSourceMatches {
-				return nil, false
+				return nil, nil, false
 			}
 			if candidateSourceMatches {
 				target = candidateTarget
@@ -287,7 +373,7 @@ func submissionIssues(receipt Receipt, submissions []Submission) ([]SubmissionIs
 			target, ok = candidateTarget, true
 		}
 		if !ok || used[target.ObjectRef] {
-			return nil, false
+			return nil, nil, false
 		}
 		used[target.ObjectRef] = true
 		base := SubmissionIssue{CandidateIndex: candidateIndex, Path: target.Path, ObjectRef: target.ObjectRef}
@@ -310,7 +396,7 @@ func submissionIssues(receipt Receipt, submissions []Submission) ([]SubmissionIs
 			issues = append(issues, issue)
 		}
 	}
-	return issues, len(used) == len(receipt.Targets)
+	return issues, used, len(used) == len(submissions)
 }
 
 func LoadReceipt(root, batchID string) (Receipt, error) {
@@ -318,6 +404,9 @@ func LoadReceipt(root, batchID string) (Receipt, error) {
 		return Receipt{}, fmt.Errorf("code_candidate_batch_id_invalid")
 	}
 	data, err := os.ReadFile(receiptPath(root, batchID))
+	if os.IsNotExist(err) {
+		data, err = os.ReadFile(legacyReceiptPath(root, batchID))
+	}
 	if err != nil {
 		if os.IsNotExist(err) {
 			return Receipt{}, fmt.Errorf("code_candidate_receipt_missing")
@@ -344,6 +433,28 @@ func LoadReceipt(root, batchID string) (Receipt, error) {
 }
 
 func savePlan(root, compositeIdentity, scopePolicyIdentity, codeVolumePath, codeVolumeSHA256 string, all, selected []Candidate, limit int, logical string) (Plan, error) {
+	plan, publish := preparePlan(compositeIdentity, scopePolicyIdentity, codeVolumePath, codeVolumeSHA256, all, selected, limit, logical)
+	if err := publish(root); err != nil {
+		return Plan{}, err
+	}
+	return plan, nil
+}
+
+// PrepareBatch binds a selected prefix or sibling without issuing a receipt.
+// Publish the returned batch only after the complete response fits.
+func PrepareBatch(ids ParallelIdentities, logical string, all, selected []Candidate, limit, transportBytes int) (Plan, func(string) error, error) {
+	if limit < 1 || len(selected) == 0 || (logical != "" && !validSHA256(logical)) {
+		return Plan{}, nil, fmt.Errorf("code_candidate_batch_limit_invalid")
+	}
+	if err := validateCandidates(all); err != nil {
+		return Plan{}, nil, err
+	}
+	plan, publish := preparePlan(ids.CompositeIdentity, ids.ScopePolicyIdentity, ids.CodeVolumePath, ids.CodeVolumeSHA256, all, selected, limit, logical)
+	plan.TransportBudgetBytes = transportBytes
+	return plan, publish, nil
+}
+
+func preparePlan(compositeIdentity, scopePolicyIdentity, codeVolumePath, codeVolumeSHA256 string, all, selected []Candidate, limit int, logical string) (Plan, func(string) error) {
 	allTargets := targetsWithoutCandidateIDs(all)
 	planID := receiptHash("code-cognition-plan/v1", compositeIdentity, scopePolicyIdentity, codeVolumePath, codeVolumeSHA256, encodeTargets(allTargets, false))
 	selectedTargets := targetsWithoutCandidateIDs(selected)
@@ -362,16 +473,15 @@ func savePlan(root, compositeIdentity, scopePolicyIdentity, codeVolumePath, code
 	}
 	receipt := Receipt{Version: Version, PlanID: planID, BatchID: batchID, CompositeIdentity: compositeIdentity,
 		ScopePolicyIdentity: scopePolicyIdentity, CodeVolumePath: codeVolumePath, CodeVolumeSHA256: codeVolumeSHA256,
-		AllTargets: allTargets, Targets: selectedTargets, LogicalPlan: logical}
-	if err := saveReceipt(root, receipt); err != nil {
-		return Plan{}, err
-	}
+		Targets: selectedTargets, LogicalPlan: logical}
 	remaining := len(all) - len(selected)
 	return Plan{Version: Version, PlanID: planID, BatchID: batchID, CompositeIdentity: compositeIdentity,
-		ScopePolicyIdentity: scopePolicyIdentity, CodeVolumePath: codeVolumePath, CodeVolumeSHA256: codeVolumeSHA256,
-		TotalTargets: len(all), MaxEntries: limit, Included: len(selected), Remaining: remaining,
-		CompleteCandidateSetForBatch: true, ContinuationRequired: remaining > 0, Candidates: planCandidates,
-		NextAction: "author_complete_current_machine_batch", LogicalPlan: logical}, nil
+			ScopePolicyIdentity: scopePolicyIdentity, CodeVolumePath: codeVolumePath, CodeVolumeSHA256: codeVolumeSHA256,
+			TotalTargets: len(all), MaxEntries: limit, Included: len(selected), Remaining: remaining,
+			CompleteCandidateSetForBatch: true, ContinuationRequired: remaining > 0, Candidates: planCandidates,
+			NextAction: "author_complete_current_machine_batch", LogicalPlan: logical}, func(root string) error {
+			return saveReceipt(root, receipt)
+		}
 }
 
 func saveReceipt(root string, receipt Receipt) error {
@@ -421,7 +531,7 @@ func validateReceipt(receipt Receipt) error {
 	path, pathErr := afs.NormalizeRelPath(receipt.CodeVolumePath)
 	if receipt.Version != Version || !validSHA256(receipt.PlanID) || !validSHA256(receipt.BatchID) ||
 		!validSHA256(receipt.CompositeIdentity) || pathErr != nil || path != receipt.CodeVolumePath ||
-		!validSHA256(receipt.CodeVolumeSHA256) || len(receipt.AllTargets) == 0 || len(receipt.Targets) == 0 {
+		!validSHA256(receipt.CodeVolumeSHA256) || len(receipt.Targets) == 0 {
 		return fmt.Errorf("code_candidate_receipt_invalid")
 	}
 	if receipt.ScopePolicyIdentity != "" && !validSHA256(receipt.ScopePolicyIdentity) {
@@ -433,10 +543,15 @@ func validateReceipt(receipt Receipt) error {
 	if err := validateTargets(receipt.Targets, true); err != nil {
 		return err
 	}
-	wantPlan := receiptHash("code-cognition-plan/v1", receipt.CompositeIdentity, receipt.ScopePolicyIdentity,
-		receipt.CodeVolumePath, receipt.CodeVolumeSHA256, encodeTargets(receipt.AllTargets, false))
-	if receipt.PlanID != wantPlan {
-		return fmt.Errorf("code_candidate_plan_id_mismatch")
+	// A receipt that still carries its complete plan (written before
+	// v0.2.0-rc4) is checked against it as it always was.
+	planHeld := len(receipt.AllTargets) > 0
+	if planHeld {
+		wantPlan := receiptHash("code-cognition-plan/v1", receipt.CompositeIdentity, receipt.ScopePolicyIdentity,
+			receipt.CodeVolumePath, receipt.CodeVolumeSHA256, encodeTargets(receipt.AllTargets, false))
+		if receipt.PlanID != wantPlan {
+			return fmt.Errorf("code_candidate_plan_id_mismatch")
+		}
 	}
 	wantBatch := receiptHash("code-cognition-batch/v1", receipt.PlanID, encodeTargets(receipt.Targets, false))
 	if receipt.BatchID != wantBatch {
@@ -447,9 +562,8 @@ func validateReceipt(receipt Receipt) error {
 		all[target.ObjectRef] = target
 	}
 	for _, target := range receipt.Targets {
-		base, ok := all[target.ObjectRef]
-		if !ok || base.Path != target.Path || base.Change != target.Change || base.SourceSHA256 != target.SourceSHA256 ||
-			base.ExistingEntry != target.ExistingEntry {
+		if base, ok := all[target.ObjectRef]; planHeld && (!ok || base.Path != target.Path || base.Change != target.Change ||
+			base.SourceSHA256 != target.SourceSHA256 || base.ExistingEntry != target.ExistingEntry) {
 			return fmt.Errorf("code_candidate_batch_target_not_in_plan")
 		}
 		wantCandidate := receiptHash("code-cognition-object/v1", receipt.BatchID, encodeTarget(target, false))
@@ -493,8 +607,23 @@ func cloneCandidates(values []Candidate) []Candidate {
 	return append([]Candidate{}, values...)
 }
 
+// A batch receipt is written as batch-<id>.json and holds only its batch.
+// Before v0.2.0-rc4 it was candidate-<id>.json and also held the complete
+// plan (#208). The new name keeps a downgrade working: an older binary does
+// not see the short receipt, answers receipt_missing, and its Maintain issues
+// the batch again under the name it knows instead of colliding with a file it
+// cannot read. A receipt under the old name is still read.
+const (
+	receiptPrefix       = "batch-"
+	legacyReceiptPrefix = "candidate-"
+)
+
 func receiptPath(root, batchID string) string {
-	return filepath.Join(root, ".aoci", "drafts", "code-cognition", "candidate-"+batchID+".json")
+	return filepath.Join(root, ".aoci", "drafts", "code-cognition", receiptPrefix+batchID+".json")
+}
+
+func legacyReceiptPath(root, batchID string) string {
+	return filepath.Join(root, ".aoci", "drafts", "code-cognition", legacyReceiptPrefix+batchID+".json")
 }
 
 func encodeTargets(targets []Target, includeCandidateID bool) string {
@@ -539,8 +668,10 @@ func RetireReceipt(root, batchID string) error {
 	if !validSHA256(batchID) {
 		return fmt.Errorf("code_candidate_batch_id_invalid")
 	}
-	if err := os.Remove(receiptPath(root, batchID)); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("code_candidate_receipt_retire_failed")
+	for _, path := range []string{receiptPath(root, batchID), legacyReceiptPath(root, batchID)} {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("code_candidate_receipt_retire_failed")
+		}
 	}
 	return nil
 }

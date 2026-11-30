@@ -25,6 +25,18 @@ import (
 
 var transactionFault = func(string) error { return nil }
 
+// SetTransactionFaultForTest installs a fault hook for cross-package recovery
+// tests and returns a function that restores the previous hook.
+func SetTransactionFaultForTest(hook func(string) error) func() {
+	previous := transactionFault
+	if hook == nil {
+		transactionFault = func(string) error { return nil }
+	} else {
+		transactionFault = hook
+	}
+	return func() { transactionFault = previous }
+}
+
 func NewApproval(preview *Preview, actor, approvedAt string) (*Approval, error) {
 	return newApproval(preview, actor, approvedAt, machinecontract.ApprovalMechanismInteractiveDigestConfirmation)
 }
@@ -229,10 +241,6 @@ func Apply(repositoryRoot string, preview *Preview, approval *Approval) (*Result
 // ApplyAuthorized selects exactly one authorization mechanism from the bound
 // team policy, then publishes through the shared CAS/recovery transaction.
 func ApplyAuthorized(repositoryRoot string, preview *Preview, approval *Approval, policyBound *PolicyBoundApproval) (*Result, error) {
-	// A Scope Change decides anew what work is left, so a build one session
-	// was marked as working alone is judged afresh by the next Maintain. The
-	// mark is a runtime hint in no identity; dropping it costs nothing.
-	codebatch.ClearSoloBuild(repositoryRoot)
 	root, err := filepath.Abs(repositoryRoot)
 	if err != nil || preview == nil {
 		return nil, fmt.Errorf("managed_scope_apply_input_invalid")
@@ -402,7 +410,28 @@ func Resume(repositoryRoot, transactionID string) (*Result, error) {
 	return advance(root, intent)
 }
 
-func advance(root string, intent *RecoveryIntent) (*Result, error) {
+// PublishedError is an Apply or Resume failure that followed at least one
+// formal write of this transaction: Written names what it published, so a
+// caller reports the write as started instead of judging from bytes another
+// writer may have changed meanwhile (rv95).
+type PublishedError struct {
+	Written []string
+	cause   error
+}
+
+func (err *PublishedError) Error() string { return err.cause.Error() }
+func (err *PublishedError) Unwrap() error { return err.cause }
+
+func advance(root string, intent *RecoveryIntent) (result *Result, err error) {
+	written := []string{}
+	defer func() {
+		if err != nil && len(written) > 0 {
+			err = &PublishedError{Written: append([]string(nil), written...), cause: err}
+		}
+	}()
+	if err := settlePreviewTargets(root, &intent.Preview); err != nil {
+		return nil, err
+	}
 	status, err := inspectIntent(root, intent, true)
 	if err != nil {
 		return nil, err
@@ -410,7 +439,6 @@ func advance(root string, intent *RecoveryIntent) (*Result, error) {
 	if status.ThirdPartyConflict {
 		return nil, fmt.Errorf("managed_scope_recovery_conflict")
 	}
-	written := []string{}
 	for _, image := range formalImages(&intent.Preview) {
 		target := targetStatus(status, image.Path)
 		if target.State == cognitiontxn.StatePostimage {
@@ -432,6 +460,12 @@ func advance(root string, intent *RecoveryIntent) (*Result, error) {
 			return nil, err
 		}
 		if err := afs.AtomicWriteCAS(filepath.Join(root, filepath.FromSlash(image.Path)), data, image.PreimageSHA256); err != nil {
+			// The exchange can land before its clean-up fails (rv96): a target
+			// already at this transaction's postimage was published by it.
+			if current, hashErr := baseline.HashFile(filepath.Join(root, filepath.FromSlash(image.Path))); hashErr == nil &&
+				current.SHA256 == image.PostimageSHA256 && image.PostimageSHA256 != image.PreimageSHA256 {
+				written = append(written, image.Path)
+			}
 			return nil, fmt.Errorf("managed_scope_publish_failed[%s]: %w", image.Path, err)
 		}
 		written = append(written, image.Path)
@@ -446,7 +480,10 @@ func advance(root string, intent *RecoveryIntent) (*Result, error) {
 	if err := internalVerify(root, intent); err != nil {
 		return nil, fmt.Errorf("managed_scope_internal_verify_failed: %w", err)
 	}
-	result := resultFor(intent, "applied", written)
+	// Once the new Scope is verified, Maintain can judge the remaining work
+	// afresh. Apply and Resume both hold the index lock here.
+	codebatch.ClearSoloBuild(root)
+	result = resultFor(intent, "applied", written)
 	if err := saveResult(root, intent.TransactionID, result); err != nil {
 		return nil, err
 	}
@@ -457,7 +494,7 @@ func advance(root string, intent *RecoveryIntent) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := cognitiontxn.EnsureLedger(root, cfg.LedgerEnabled, ledger.Event{Op: "managed_scope_change_apply",
+	if err := ensureScopeLedger(root, cfg.LedgerEnabled, ledger.Event{Op: "managed_scope_change_apply",
 		Source: authorizationSource(intent), Result: ledger.ResultOK, AppliedCount: formalMutationCount(&intent.Preview),
 		RecoveryTransactionID: intent.TransactionID, PreIndexSHA256: intent.Preview.IndexPostimage.PreimageSHA256,
 		PostIndexSHA256: intent.Preview.IndexPostimage.PostimageSHA256, IndexSHA256: intent.Preview.IndexPostimage.PostimageSHA256,
@@ -509,6 +546,9 @@ func Rollback(repositoryRoot, transactionID string) (*Result, error) {
 	if err != nil {
 		return nil, fmt.Errorf("managed_scope_recovery_not_found")
 	}
+	if err := settlePreviewTargets(root, &intent.Preview); err != nil {
+		return nil, err
+	}
 	status, err := inspectIntent(root, intent, true)
 	if err != nil || status.ThirdPartyConflict {
 		return nil, fmt.Errorf("managed_scope_rollback_conflict")
@@ -549,7 +589,7 @@ func Rollback(repositoryRoot, transactionID string) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := cognitiontxn.EnsureLedger(root, cfg.LedgerEnabled, ledger.Event{Op: "managed_scope_change_rollback",
+	if err := ensureScopeLedger(root, cfg.LedgerEnabled, ledger.Event{Op: "managed_scope_change_rollback",
 		Source: authorizationSource(intent), Result: ledger.ResultOK, RecoveredCount: len(recovered), RecoveryTransactionID: intent.TransactionID,
 		IndexSHA256: intent.Preview.IndexPostimage.PreimageSHA256, BaselineSHA256: intent.Preview.BaselinePostimage.PreimageSHA256}); err != nil {
 		return nil, err
@@ -629,6 +669,16 @@ func validatePreview(preview *Preview) error {
 	return nil
 }
 
+// settlePreviewTargets settles a cut CAS exchange beside every formal image
+// before a resume or rollback inspects them; Inspect only reads (rv34).
+func settlePreviewTargets(root string, preview *Preview) error {
+	paths := []string{}
+	for _, image := range formalImages(preview) {
+		paths = append(paths, image.Path)
+	}
+	return cognitiontxn.SettleTargets(root, paths...)
+}
+
 func classifyPreviewPreimages(root string, preview *Preview) error {
 	for _, image := range formalImages(preview) {
 		state, _, err := cognitiontxn.Classify(filepath.Join(root, filepath.FromSlash(image.Path)), image.PreimageSHA256, image.PostimageSHA256, false)
@@ -677,7 +727,7 @@ func validateSourceGuardsWithCurationBasis(root string, intent *RecoveryIntent, 
 	// even when those paths are absent from the current inventory. Reconstruct
 	// the exact Build input instead of projecting only exclusions that happened
 	// to produce a PathEvaluation.
-	curationExclude := activeCurationExclusions(cfg.CurationExclude, curationDocument, activeBaseline)
+	curationExclude := curation.ActiveExclusions(root, cfg.CurationExclude, curationDocument, activeBaseline)
 	if replayPlanTimeCuration && intent.Preview.CurationExclusions != nil {
 		curationExclude = append([]string{}, intent.Preview.CurationExclusions...)
 	}
@@ -762,8 +812,8 @@ func internalVerify(root string, intent *RecoveryIntent) error {
 	if err != nil || digestBytes(indexBytes) != intent.Preview.IndexPostimage.PostimageSHA256 {
 		return fmt.Errorf("index_postimage_invalid")
 	}
-	validation, err := cognitionbudget.Validate(root, indexBytes, cfg.EffectiveCognitionBudget())
-	if err != nil || !validation.Allowed {
+	budgetReport, err := BuildBudgetReport(root, cfg, indexBytes, cfg.EffectiveCognitionBudget())
+	if err != nil || (budgetReport.Mode == machinecontract.BudgetModeEnforce && len(budgetReport.Violations) > 0) {
 		return fmt.Errorf("budget_postimage_invalid")
 	}
 	value, exists, err := baseline.Load(root)
@@ -869,4 +919,16 @@ func preimageFor(values []FormalImage, path string) (FormalImage, bool) {
 		}
 	}
 	return FormalImage{}, false
+}
+
+// ensureScopeLedger records the terminal event when the team keeps a Ledger.
+// With the Ledger disabled the transaction completes without it, as an
+// Entries write does: requiring it after the formal writes left the change
+// applied but pending, and resume and rollback refused for the same reason,
+// so the repository had no way out (audit G1).
+func ensureScopeLedger(root string, enabled bool, event ledger.Event) error {
+	if !enabled {
+		return nil
+	}
+	return cognitiontxn.EnsureLedger(root, true, event)
 }

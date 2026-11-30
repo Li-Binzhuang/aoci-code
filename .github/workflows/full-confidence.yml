@@ -118,7 +118,16 @@ jobs:
       # 覆盖率是可见性而非门禁: 让安全核心包的薄弱处暴露在构建摘要里。
       - name: coverage snapshot
         run: |
-          go test -short -count=1 -coverprofile="$RUNNER_TEMP/coverage.out" ./... >/dev/null
+          if ! go test -short -count=1 -coverprofile="$RUNNER_TEMP/coverage.out" ./... >"$RUNNER_TEMP/coverage-tests.log" 2>&1; then
+            log="$RUNNER_TEMP/coverage-tests.log"
+            if grep -qE '^(--- FAIL|panic:)' "$log"; then
+              grep -E -A25 '^(--- FAIL|panic:)' "$log" | head -200
+            else
+              tail -n 120 "$log"
+            fi
+            grep -E '^FAIL[[:space:]]' "$log" || true
+            exit 1
+          fi
           {
             echo '### Coverage by package (safety core first)'
             echo '```'

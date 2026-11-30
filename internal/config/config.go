@@ -368,6 +368,9 @@ func loadEffective(repoRoot string, materializeLegacyLocale bool) (*Config, erro
 	if err := validateOverviewDelivery(cfg.OverviewDelivery); err != nil {
 		return nil, fmt.Errorf("team configuration is invalid %s: %w", FilePath(repoRoot), err)
 	}
+	if err := validateIndexPath(cfg.IndexPath); err != nil {
+		return nil, fmt.Errorf("team configuration is invalid %s: %w", FilePath(repoRoot), err)
+	}
 
 	teamAutomation := cloneAutomationConfig(
 		cfg.Automation,
@@ -391,6 +394,16 @@ func loadEffective(repoRoot string, materializeLegacyLocale bool) (*Config, erro
 	teamCodeCognitionBatchEntries := cfg.CodeCognitionBatchEntries
 	teamMaintainTransportBudgetBytes := cfg.MaintainTransportBudgetBytes
 	teamCodeCognitionParallelBatches := cfg.CodeCognitionParallelBatches
+	// Inventory and curation exclusions and installed Host integrations are
+	// team-owned too (aoci-config-runtime-v1): a local copy made one machine
+	// compute a different inventory, rules identity, and Scope state.
+	// The clone keeps nil apart from an explicit empty list, which
+	// applyFallbacks must not refill.
+	teamExcludeDirs := cloneTeamList(cfg.ExcludeDirs)
+	teamExcludeFiles := cloneTeamList(cfg.ExcludeFiles)
+	teamExcludeExts := cloneTeamList(cfg.ExcludeExts)
+	teamCurationExclude := cloneTeamList(cfg.CurationExclude)
+	teamInstalledAgents := cloneTeamList(cfg.InstalledAgents)
 
 	if err := applyJSONFileIfExists(
 		LocalFilePath(repoRoot),
@@ -420,6 +433,11 @@ func loadEffective(repoRoot string, materializeLegacyLocale bool) (*Config, erro
 	cfg.CodeCognitionBatchEntries = teamCodeCognitionBatchEntries
 	cfg.MaintainTransportBudgetBytes = teamMaintainTransportBudgetBytes
 	cfg.CodeCognitionParallelBatches = teamCodeCognitionParallelBatches
+	cfg.ExcludeDirs = teamExcludeDirs
+	cfg.ExcludeFiles = teamExcludeFiles
+	cfg.ExcludeExts = teamExcludeExts
+	cfg.CurationExclude = teamCurationExclude
+	cfg.InstalledAgents = teamInstalledAgents
 
 	applyFallbacks(cfg)
 
@@ -430,6 +448,9 @@ func loadEffective(repoRoot string, materializeLegacyLocale bool) (*Config, erro
 		return nil, err
 	}
 	if err := validateOverviewDelivery(cfg.OverviewDelivery); err != nil {
+		return nil, err
+	}
+	if err := validateIndexPath(cfg.IndexPath); err != nil {
 		return nil, err
 	}
 	if err := validateLocale(cfg.Locale); err != nil {
@@ -489,6 +510,9 @@ func LoadBase(repoRoot string) (*Config, error) {
 	if err := validateOverviewDelivery(cfg.OverviewDelivery); err != nil {
 		return nil, fmt.Errorf("team configuration is invalid %s: %w", FilePath(repoRoot), err)
 	}
+	if err := validateIndexPath(cfg.IndexPath); err != nil {
+		return nil, fmt.Errorf("team configuration is invalid %s: %w", FilePath(repoRoot), err)
+	}
 	if err := validateLocale(cfg.Locale); err != nil {
 		return nil, err
 	}
@@ -526,6 +550,13 @@ func LoadBase(repoRoot string) (*Config, error) {
 // applyFallbacks handles only fields that can tell "missing" from "explicitly empty".
 //
 // LineEndingTolerance must never be changed here: a bool zero value cannot tell a missing field from an explicit false.
+func cloneTeamList(values []string) []string {
+	if values == nil {
+		return nil
+	}
+	return append([]string{}, values...)
+}
+
 func applyFallbacks(cfg *Config) {
 	if cfg.IndexPath == "" {
 		cfg.IndexPath = "aoci.txt"
@@ -804,14 +835,32 @@ func loadBaseSnapshot(repoRoot string) (*Config, string, error) {
 	if err := json.Unmarshal(data, cfg); err != nil {
 		return nil, "", fmt.Errorf("configuration JSON is invalid %s: %w", path, err)
 	}
+	// A file written before the Locale field is a zh-CN project, as Load
+	// reads it; a CAS save from here wrote the en-US default into it (audit
+	// G4-03).
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(data, &fields) == nil {
+		if _, exists := fields["locale"]; !exists {
+			cfg.Locale = textassets.LegacyLocale
+		}
+	}
 	applyFallbacks(cfg)
 	if err := normalizeAutomationConfig(cfg); err != nil {
+		return nil, "", err
+	}
+	if err := validateSensitiveNameRules(cfg.SensitiveNameRules); err != nil {
+		return nil, "", err
+	}
+	if err := validateHumanApprovalChannel(cfg.HumanApprovalChannel); err != nil {
 		return nil, "", err
 	}
 	if err := validateCognitionRefreshThreshold(cfg.CognitionRefreshThreshold); err != nil {
 		return nil, "", err
 	}
 	if err := validateOverviewDelivery(cfg.OverviewDelivery); err != nil {
+		return nil, "", err
+	}
+	if err := validateIndexPath(cfg.IndexPath); err != nil {
 		return nil, "", err
 	}
 	if err := validateLocale(cfg.Locale); err != nil {
@@ -917,6 +966,15 @@ func normalizeForSave(cfg *Config) error {
 		return err
 	}
 	if err := validateOverviewDelivery(cfg.OverviewDelivery); err != nil {
+		return err
+	}
+	if err := validateIndexPath(cfg.IndexPath); err != nil {
+		return err
+	}
+	if err := validateSensitiveNameRules(cfg.SensitiveNameRules); err != nil {
+		return err
+	}
+	if err := validateHumanApprovalChannel(cfg.HumanApprovalChannel); err != nil {
 		return err
 	}
 	if err := validateLocale(cfg.Locale); err != nil {
@@ -1030,6 +1088,10 @@ func SaveLocal(
 	delete(existing, "exclude_root_dirs")
 	delete(existing, "sensitive_name_rules")
 	delete(existing, "human_approval_channel")
+	for _, key := range []string{"code_cognition_parallel_batches", "safe_inventory_high_risk_opt_in",
+		"exclude_dirs", "exclude_files", "exclude_exts", "curation_exclude", "installed_agents"} {
+		delete(existing, key)
+	}
 
 	if err := os.MkdirAll(
 		dirPath(repoRoot),
@@ -1144,4 +1206,18 @@ func (configValue *Config) WalkOptions() fs.WalkOptions {
 func (configValue *Config) IsAIEnabled() bool {
 	return configValue.AI.Enabled &&
 		configValue.AI.BaseURL != ""
+}
+
+// validateIndexPath refuses an index_path that is not a plain path inside the
+// repository (audit G4-01): every reader and writer joins it to the root, and
+// only a later layout check kept "../outside.txt" from being read.
+func validateIndexPath(indexPath string) error {
+	if indexPath == "" {
+		return nil
+	}
+	clean, err := fs.NormalizeRelPath(indexPath)
+	if err != nil || clean != indexPath {
+		return fmt.Errorf("index_path_invalid: %q must be a repository-relative path without .. or a leading slash", indexPath)
+	}
+	return nil
 }

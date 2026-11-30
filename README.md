@@ -6,7 +6,7 @@
 
 🇺🇸 English | [🇨🇳 简体中文](README.zh-CN.md)
 
-![Status](https://img.shields.io/badge/status-v0.2.0--rc3-brightgreen)
+![Status](https://img.shields.io/badge/status-v0.2.0--rc7-brightgreen)
 ![Runtime](https://img.shields.io/badge/runtime-local--first-blue)
 ![MCP](https://img.shields.io/badge/MCP-9%20tools-6f42c1)
 ![License](https://img.shields.io/badge/license-FSL--1.1--MIT-blue)
@@ -47,7 +47,7 @@ atomic.go[CG9L]: F:Provides durable replace CAS, create CAS, atomic writes, and 
 
 **The first index takes a while.** The agent reads every managed file and writes one entry per file: about an hour per 200,000 lines of code, depending on the model and the agent's speed. It runs in batches and resumes where it stopped if interrupted.
 
-**Have a database? Index it too.** MySQL and PostgreSQL are supported, and openGauss 6.0.5 with constraints. MySQL means 5.7.6 and later; MariaDB is not supported. Build the code index first, then the database index. With code and table-level knowledge delivered together, the agent understands the system more completely.
+**Have a database? Index it too.** MySQL and PostgreSQL are supported, and openGauss 6.0.5 and SQLite with constraints. MySQL means 5.7.6 and later; MariaDB is not supported. Build the code index first, then the database index. With code and table-level knowledge delivered together, the agent understands the system more completely.
 
 **Local only: read-only on your system, no Internet, no stored credentials.** AOCI-CODE reads your source code and database table structures, never business data. It writes its index files and its own state inside the project directory, plus the status page's registration in your user cache directory. It never reaches the Internet and uploads nothing: the only connections it opens are to the database you declare, for catalog metadata, and to its own loopback status page. Database credentials are referenced by environment-variable name and never stored. The index text is written locally by your own agent through the model channel you already use; AOCI-CODE adds no new data exit.
 
@@ -93,7 +93,7 @@ The agent starts the panel in the background with `aoci ui --detach --json` and 
 
 Why the restart: the index is written through AOCI's MCP tools, and the session that ran `init` has not loaded the MCP server `init` just wrote. A host that loads MCP servers dynamically may not need a restart; [Host integration](#host-integration) explains how to tell.
 
-If your project has a database (PostgreSQL and MySQL are supported, plus constrained openGauss 6.0.5), index it as well. Declare the source as described under [Database Cognition](#database-cognition), provide the connection-string environment variable in the host environment (AOCI stores no credentials), then send:
+If your project has a database (PostgreSQL and MySQL are supported, plus constrained openGauss 6.0.5 and SQLite), index it as well. Declare the source as described under [Database Cognition](#database-cognition), for a server database provide the connection-string environment variable in the host environment (AOCI stores no credentials; a SQLite source names its file with `--path` instead), then send:
 
 ```text
 Build the AOCI database index for this project.
@@ -133,7 +133,7 @@ Because these files are plain text in the repository, Git versions them. While t
 
 ## Manual integration
 
-Get AOCI-CODE from the canonical source or use a signed package from GitHub Releases. Before using a prebuilt binary, follow the basic, recommended, or full verification level in the [installation guide](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/install.md#signed-github-release-packages), and report which level completed. Give this README and the verified binary's stable absolute path to a coding agent you trust, such as Codex, Claude Code, Cursor, or OpenCode. The agent can follow the in-project instructions to initialize AOCI, integrate MCP, and build the first index.
+Get AOCI-CODE from the canonical source or use a signed package from GitHub Releases. Before using a prebuilt binary, follow the basic, recommended, or full verification level in the [installation guide](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/install.md#signed-github-release-packages), and report which level completed. Give this README and the verified binary's stable absolute path to a coding agent you trust, such as Codex, Claude Code, Cursor, or OpenCode. The agent can follow the in-project instructions to initialize AOCI, integrate MCP, and build the first index.
 
 How long the first index takes depends on repository size. A normal integration is four steps: prepare the binary, have the agent or yourself initialize the target repository, ask the host to "build the index," and verify alignment. After that you do not need to end every request with "maintain the index." The project rules and the MCP workflow have the agent maintain the index incrementally whenever managed objects change.
 
@@ -149,16 +149,16 @@ and other models can use AOCI-CODE when the agent or host running them supports
 standard stdio MCP and can follow the tool contract; a model name alone does not
 establish compatibility.
 
-The signed-package route and executable verification commands are in the [installation guide](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/install.md#signed-github-release-packages). The source-build route is below.
+The signed-package route and executable verification commands are in the [installation guide](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/install.md#signed-github-release-packages). The source-build route is below.
 
 ### Current release: use a verified package or build from source
 
 > [!IMPORTANT]
-> AOCI-CODE v0.2.0-rc3 is the current release. It is Fair Source/source-available software under FSL-1.1-MIT; see [LICENSE](LICENSE). Build from canonical source or use a signed package from the [v0.2.0-rc3 GitHub Release](https://github.com/aoci-spec/aoci-code/releases/tag/v0.2.0-rc3) after following the [release verification procedure](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/install.md#signed-github-release-packages).
+> AOCI-CODE v0.2.0-rc7 is the current release. It is Fair Source/source-available software under FSL-1.1-MIT; see [LICENSE](LICENSE). Build from canonical source or use a signed package from the [v0.2.0-rc7 GitHub Release](https://github.com/aoci-spec/aoci-code/releases/tag/v0.2.0-rc7) after following the [release verification procedure](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/install.md#signed-github-release-packages).
 
-The signed Release binary identifies itself as `aoci version 0.2.0-rc3`. A
+The signed Release binary identifies itself as `aoci version 0.2.0-rc7`. A
 source build identifies the exact checkout instead and may report a development
-version such as `v0.2.0-rc3-1-g<short-commit>` (plus `-dirty` when applicable),
+version such as `v0.2.0-rc7-1-g<short-commit>` (plus `-dirty` when applicable),
 together with its Git commit. These are different build inputs, not a version
 conflict.
 
@@ -167,11 +167,11 @@ Release assets:
 
 ```bash
 gh auth login
-gh release download v0.2.0-rc3 --repo aoci-spec/aoci-code
+gh release download v0.2.0-rc7 --repo aoci-spec/aoci-code
 ```
 
 For an anonymous download, open the
-[v0.2.0-rc3 Release page](https://github.com/aoci-spec/aoci-code/releases/tag/v0.2.0-rc3)
+[v0.2.0-rc7 Release page](https://github.com/aoci-spec/aoci-code/releases/tag/v0.2.0-rc7)
 in a browser and download the archive and verification assets you need.
 
 To build from source, clone the canonical repository, build the binary, and keep the resulting path stable:
@@ -242,6 +242,8 @@ First confirm the AOCI MCP server is connected, then build the AOCI index for th
 The agent starts the panel in the background with `aoci ui --detach --json` and hands you the link. [AOCI panel](#aoci-panel) covers what it shows and its other commands.
 
 The host reads the project's AOCI rules and live guide, inspects source code, tests, configuration, and relevant evidence, and then writes FRAS candidates for every managed object whose role is `index`. You do not need to orchestrate Plan, Stage, Check, Diff, CAS, or Apply yourself.
+
+When the final batch reports `terminal_proof.aligned=true`, the first index build is complete. Seeing `cognition_state=uncertain` in `cognition_receipt` at that point only means this session has not read the complete index through `aoci_overview` yet—it is not an error. If you plan to keep developing in the same session (especially when subagents helped author the first build), call one complete `aoci_overview`; otherwise a new session loads it when work starts.
 
 Once the first index is complete, send ordinary development requests as usual, for example:
 
@@ -323,7 +325,7 @@ aoci.database.txt           Database: optional table-level entries; absent by de
 Initializing a new project creates the Root, Meta, and an empty Code Volume; Database is absent by default. AOCI-CODE does not generate business meaning for the repository or the database on its own.
 
 `aoci init --agent <name>` additionally writes host integration configuration
-(`.mcp.json`, `.claude/settings.json`, `.codex/config.toml`, or `opencode.json`)
+(`.mcp.json`, `.claude/settings.json` when `--hooks` is passed, `.codex/config.toml`, or `opencode.json`)
 whose command and repository paths are machine-bound absolute paths. Add those
 files to the repository's `.gitignore` and do not commit them: a committed copy
 breaks on every other machine, and because the installers detect an existing
@@ -562,7 +564,7 @@ The Code Volume, the Database Volume, and scope can evolve together, but they sh
 `aoci init` always writes managed agent rules, but host integration differs:
 
 - **Codex** gets project-level MCP configuration and, with `--hooks`, a context-compaction prompt plus `SessionStart(compact)`. It still installs no file-edit hook.
-- **Claude Code** can install a `PreToolUse` hook.
+- **Claude Code** only needs `init --agent claude` (project-level MCP) for first build and daily use—`--hooks` is not required; add `--hooks` only if you want automatic Entry reminders before editing files or to enable the Stale guard via a `PreToolUse` hook.
 - **OpenCode V1** gets a strict project-level `opencode.json`.
 - **Cursor** only returns a reference configuration snippet; nothing is written to the project.
 
@@ -571,15 +573,17 @@ After configuration, check whether the current host session already exposes the 
 | Host | Current integration | Boundary |
 | --- | --- | --- |
 | **Codex** | Project-level stdio MCP; optional `--hooks` compaction prompt and `SessionStart(compact)` | Requires review and trust through Codex `/hooks`; installs no file-edit hook |
-| **Claude Code** | Project-level MCP; optional thin `PreToolUse` guard | The hook only provides a pre-write reminder or stale guard; it is not the agent runtime |
+| **Claude Code** | Project-level MCP (`init --agent claude`); optional `--hooks` thin `PreToolUse` guard | First build and daily use do not need `--hooks`; add `--hooks` only for automatic pre-edit Entry reminders or a Stale guard (writes `.claude/settings.json`); it is not the agent runtime |
 | **OpenCode V1** | Strict project-root `opencode.json` via `--agent opencode` | Continue immediately if tools are loaded; otherwise refresh or reopen the project session |
 | **Cursor** | Returns an MCP reference configuration snippet | Does not write project configuration; you complete the integration manually for the host |
 | **Qoder** | `--agent qoder` writes the project-level `.mcp.json` Qoder CLI reads (verified with `qoder mcp list`); the IDE takes the same block through Settings > MCP | No hook surface; `--hooks` is reported as ignored |
+| **Pi** | `--agent pi` writes the project-level `.pi/mcp.json` Pi reads once the project is trusted (verified with `pi mcp list`) | No extension or hook is installed; `--hooks` is reported as ignored |
 | **Other MCP hosts** | Connect to the standard stdio server | Require manual configuration and host-specific validation |
 
 ```bash
 aoci --repo /absolute/path/to/repository init --agent codex
 aoci --repo /absolute/path/to/repository init --agent codex --hooks
+aoci --repo /absolute/path/to/repository init --agent claude
 aoci --repo /absolute/path/to/repository init --agent claude --hooks
 aoci --repo /absolute/path/to/repository init --agent opencode
 aoci --repo /absolute/path/to/repository init --agent cursor
@@ -640,7 +644,7 @@ Boundaries: it binds loopback addresses only (any other bind is refused), answer
 | `aoci index agent guide` | Enters the deterministic host-agent workflow |
 | `aoci capabilities` | Shows the capabilities the current binary provides |
 | `aoci doctor` | Diagnoses the repository and host integration |
-| `aoci database` | Explicitly configures and validates PostgreSQL/MySQL/openGauss schema evidence |
+| `aoci database` | Explicitly configures and validates PostgreSQL/MySQL/openGauss/SQLite schema evidence |
 | `aoci database source access` | Read-only check of whether the external environment has provided a database credential reference; does not return the credential value |
 | `aoci database cognition bootstrap` | Adds Database Cognition to an aligned Code-only Volumes project |
 | `aoci cognition plan` | Read-only preview of a bootstrap or Legacy-to-Volumes migration plan |
@@ -685,7 +689,7 @@ aoci --repo . cognition system relations
 aoci --repo . mcp
 ```
 
-Plan, Stage, Check, Diff, Apply, Curation, Scope Change, Bootstrap, Migration, and recovery commands still exist. Follow the guide the running binary returns; do not copy the internal state machine into scripts.
+The Legacy `index agent` plan, stage, check, diff, apply, and curation commands were retired in 0.2.0; cognition plan, Bootstrap, Migration, onboarding, Scope Change, and recovery commands remain. Follow the guide the running binary returns; do not copy the internal state machine into scripts.
 
 ### About "read-only" commands
 
@@ -737,7 +741,7 @@ AOCI-CODE can bring database structure under the same index and the same governa
 
 ```text
 Explicit database command
-  → Read-only PostgreSQL/MySQL/openGauss system catalogs
+  → Read-only PostgreSQL/MySQL/openGauss system catalogs, or a SQLite file opened read-only
   → Canonical schema evidence
   → Human acceptance of the evidence hash
   → The host model writes table-level FRAS from complete evidence
@@ -801,7 +805,7 @@ Then use the read-only access preflight to see whether the external environment 
 aoci --repo . database source access --source primary --json
 ```
 
-This command does not connect to the database, return a credential value, or ask you to paste a DSN into a conversation. A database or infrastructure administrator provides the environment variable outside the AOCI process and grants read-only, least-privilege access to the system catalogs. Source configuration stores only the credential **reference name**, not the secret.
+This command does not connect to the database, return a credential value, or ask you to paste a DSN into a conversation. It only checks in-process whether the configured environment variable is set and non-empty and does not validate DSN syntax, so `status=ready` does not guarantee that the format is valid (format and connectivity are verified when `source inspect`, `snapshot`, or `verify` runs the driver). A database or infrastructure administrator provides the environment variable outside the AOCI process and grants read-only, least-privilege access to the system catalogs. Source configuration stores only the credential **reference name**, not the secret. For the connection-string format each server engine accepts (PostgreSQL, MySQL, and openGauss), see [Connection string formats](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/database-evidence.md#connection-string-formats).
 
 The current release provides only the environment credential provider. Cloud secret managers such as Vault, Kubernetes Secret, and AWS/GCP/Azure may be integrated through the same provider boundary in later versions; they are not available today, and this README does not imply otherwise.
 
@@ -868,7 +872,7 @@ Search, ASTs, LSP, code graphs, and RAG are good at structural and retrieval que
 - **Drift detection.** Distinguishes Missing, Orphan, Stale, Unbaselined, line-ending changes, curation differences, and sources held out of authoring (empty, binary, oversize).
 - **Governed updates.** Candidates enter the formal files through source binding, plan, validation, review, CAS, atomic writes, Baseline, and recovery workflows.
 - **Delivery attestation.** Chunk, cursor, receipt, and challenge prove that the Whole-Index was delivered in full.
-- **Database Cognition.** Table-level entries built and governed from explicitly accepted PostgreSQL/MySQL/openGauss schema evidence.
+- **Database Cognition.** Table-level entries built and governed from explicitly accepted PostgreSQL/MySQL/openGauss/SQLite schema evidence.
 - **System projections.** Lineage, narrow Relations, database-to-code Impact, Snapshot, and Evolution observations derived from the authoritative index and its bindings without duplicating authoritative state; Impact traverses only explicit model-authored R relationships.
 
 AOCI-CODE complements existing tools rather than replacing them.
@@ -893,7 +897,7 @@ The recommended combination: AOCI-CODE provides the global semantic prior; code 
 | **Index files** | UTF-8 plain-text Cognition Volumes, diffable and versionable with Git |
 | **Machine state** | JSON/JSONL, SHA-256, Baseline, manifest, receipt, ledger, and recovery |
 | **Write safety** | Cross-process locks, CAS, same-directory temporary files, platform-atomic replacement, and fail-closed behavior |
-| **Database** | Core operation does not depend on a business database; optional PostgreSQL/MySQL/openGauss schema evidence uses pure-Go drivers |
+| **Database** | Core operation does not depend on a business database; optional PostgreSQL/MySQL/openGauss/SQLite schema evidence uses pure-Go drivers |
 | **System cognition** | Lineage, Relations, Impact, Snapshot, and Evolution projections derived on demand from authoritative assets |
 | **Execution modes** | Agent-native, Deterministic-only |
 
@@ -951,32 +955,32 @@ No. The current capability is a narrow relation projection, not an independent g
 
 | Topic | Document |
 | --- | --- |
-| First use | [Getting Started](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/getting-started.md) |
-| Installation, upgrade, and rollback | [Install](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/install.md) · [Upgrade](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/upgrading.md) · [Rollback](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/rollback.md) · [Uninstall](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/uninstall.md) |
-| Agents and hosts | [Agent Integrations](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/agent-integrations.md) · [Windows Host Agent](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/windows-host-agent.en.md) |
-| Whole-Index and refresh | [Overview Delivery](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/overview-delivery.md) · [Cognition Refresh](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/cognition-refresh.md) |
-| Cognition Volumes | [Volumes](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/cognition-volumes.md) · [Volumes Contract](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/spec/public/aoci-cognition-volumes-v1.txt) |
-| System Cognition | [System Cognition Runtime Contract](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/spec/public/aoci-system-cognition-runtime-v1.txt) |
-| Managed Scope | [Managed Scope and Budget](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/managed-scope-and-budget.md) · [Safe Inventory](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/safe-inventory-and-scope-refresh.md) |
-| Database | [Database Evidence](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/database-evidence.md) · [Database Cognition Authoring](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/database-cognition-authoring.md) |
-| Lifecycle | [Getting Started](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/getting-started.md) · [Upgrade](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/upgrading.md) · [Cognition Refresh](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/cognition-refresh.md) |
-| Formats and protocols | [Index Format](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/spec/public/aoci-index-format-v1.txt) · [Cognition Volumes Spec](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/spec/public/aoci-cognition-volumes-v1.txt) · [Object FRAS v2](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/spec/public/aoci-object-fras-v2.txt) |
-| Research and release | [Supply Chain](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/supply-chain.md) |
+| First use | [Getting Started](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/getting-started.md) |
+| Installation, upgrade, and rollback | [Install](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/install.md) · [Upgrade](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/upgrading.md) · [Rollback](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/rollback.md) · [Uninstall](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/uninstall.md) |
+| Agents and hosts | [Agent Integrations](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/agent-integrations.md) · [Windows Host Agent](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/windows-host-agent.en.md) |
+| Whole-Index and refresh | [Overview Delivery](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/overview-delivery.md) · [Cognition Refresh](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/cognition-refresh.md) |
+| Cognition Volumes | [Volumes](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/cognition-volumes.md) · [Volumes Contract](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/spec/public/aoci-cognition-volumes-v1.txt) |
+| System Cognition | [System Cognition Runtime Contract](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/spec/public/aoci-system-cognition-runtime-v1.txt) |
+| Managed Scope | [Managed Scope and Budget](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/managed-scope-and-budget.md) · [Safe Inventory](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/safe-inventory-and-scope-refresh.md) |
+| Database | [Database Evidence](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/database-evidence.md) · [Database Cognition Authoring](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/database-cognition-authoring.md) |
+| Lifecycle | [Getting Started](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/getting-started.md) · [Upgrade](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/upgrading.md) · [Cognition Refresh](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/cognition-refresh.md) |
+| Formats and protocols | [Index Format](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/spec/public/aoci-index-format-v1.txt) · [Cognition Volumes Spec](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/spec/public/aoci-cognition-volumes-v1.txt) · [Object FRAS v2](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/spec/public/aoci-object-fras-v2.txt) |
+| Research and release | [Supply Chain](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/supply-chain.md) |
 
-> Documentation and public-contract links are pinned to `v0.2.0-rc3` so they
+> Documentation and public-contract links are pinned to `v0.2.0-rc7` so they
 > remain valid when this README is read from a binary Release archive, which
 > does not include the repository's `docs/` or `spec/public/` directories.
 
 ## Black-box verification suites
 
 The repository ships four standalone black-box suites under
-[`scripts/blackbox/`](https://github.com/aoci-spec/aoci-code/blob/main/scripts/blackbox/README.md) that exercise a built `aoci`
+[`scripts/blackbox/`](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/scripts/blackbox/README.md) that exercise a built `aoci`
 binary strictly from outside the process, over the public stdio MCP protocol
 and CLI only:
 
 - **Protocol conformance** — 62 read-only checks of the MCP wire surface,
   with the locale-dependent sentences repeated under `zh-CN`;
-- **Fault-injection scenarios** — 107 scenarios covering cursor tampering,
+- **Fault-injection scenarios** — 110 scenarios covering cursor tampering,
   crash recovery, racing writers, and the pre-write hook on disposable
   fixture repositories;
 - **Lifecycle over frozen real projects** — three committed fixture projects:
@@ -1002,7 +1006,7 @@ repository clone can verify its own build, a platform port, or a fork — and
 `AOCI_BIN` can point the conformance and scenario suites at any alternative
 binary that claims the public contracts in `spec/public/`. These suites live
 in the repository clone; binary Release archives do not include them. See
-[`scripts/blackbox/README.md`](https://github.com/aoci-spec/aoci-code/blob/main/scripts/blackbox/README.md) for commands and
+[`scripts/blackbox/README.md`](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/scripts/blackbox/README.md) for commands and
 result interpretation.
 
 ## Research, intellectual property, and license
@@ -1014,17 +1018,17 @@ If a specific patent number, grant date, or scope has to be disclosed in the fut
 <details>
 <summary>Contributions, security, and license</summary>
 
-Submit focused external contributions through the process in [CONTRIBUTING.md](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/CONTRIBUTING.md). Contributors must have the right to submit their work; accepted contributions are governed by the repository license and any published inbound terms, and maintainers may require additional contributor documentation before merging.
+Submit focused external contributions through the process in [CONTRIBUTING.md](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/CONTRIBUTING.md). Contributors must have the right to submit their work; accepted contributions are governed by the repository license and any published inbound terms, and maintainers may require additional contributor documentation before merging.
 
-Do not disclose suspected vulnerabilities in public Issues. Follow [SECURITY.md](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/SECURITY.md); a monitored private reporting channel and clear response ownership remain prerequisites for a public Release.
+Do not disclose suspected vulnerabilities in public Issues. Follow [SECURITY.md](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/SECURITY.md); a monitored private reporting channel and clear response ownership remain prerequisites for a public Release.
 
-AOCI-CODE v0.2.0-rc3 is Fair Source/source-available software licensed under FSL-1.1-MIT. See [LICENSE](LICENSE) for the governing terms.
+AOCI-CODE v0.2.0-rc7 is Fair Source/source-available software licensed under FSL-1.1-MIT. See [LICENSE](LICENSE) for the governing terms.
 
 </details>
 
 ## Community
 
-Scan the code with WeChat or WeCom (企业微信) to add the AOCI assistant, who will invite you to the discussion group to talk with the maintainers and other users. File bug reports and feature requests as [GitHub issues](https://github.com/aoci-spec/aoci-code/issues) so they stay searchable, and report suspected vulnerabilities privately as [SECURITY.md](https://github.com/aoci-spec/aoci-code/blob/main/SECURITY.md) describes, never in the group.
+Scan the code with WeChat or WeCom (企业微信) to add the AOCI assistant, who will invite you to the discussion group to talk with the maintainers and other users. File bug reports and feature requests as [GitHub issues](https://github.com/aoci-spec/aoci-code/issues) so they stay searchable, and report suspected vulnerabilities privately as [SECURITY.md](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/SECURITY.md) describes, never in the group.
 
 <img src="https://raw.githubusercontent.com/aoci-spec/aoci-code/main/assets/wecom-group-qr.png" alt="QR code for adding the AOCI assistant on WeCom" width="240">
 

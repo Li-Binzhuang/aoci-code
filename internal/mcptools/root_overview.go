@@ -161,13 +161,14 @@ func rewriteRootOverview(raw []byte, project, invariants string) []byte {
 
 // rootOverviewValueFinding names why one authored value is refused, or "".
 func rootOverviewValueFinding(field, value string, maxChars int) string {
+	trimmed := strings.TrimSpace(value)
 	switch {
 	case !utf8.ValidString(value) || strings.ContainsAny(value, "\r\n\x00"):
 		return "root_overview_" + field + "_not_one_line"
-	case !rootOverviewAuthored(strings.TrimSpace(value)):
+	case !rootOverviewAuthored(trimmed):
 		return "root_overview_" + field + "_unauthored"
-	case utf8.RuneCountInString(strings.TrimSpace(value)) > maxChars:
-		return "root_overview_" + field + "_too_long"
+	case utf8.RuneCountInString(trimmed) > maxChars:
+		return writeMessage("root_overview.too_long", field, utf8.RuneCountInString(trimmed), maxChars)
 	}
 	return ""
 }
@@ -494,10 +495,15 @@ func handleRootOverviewUpdate(root, mcpServiceVersion string, in rootOverviewIn,
 		})), recovered)
 	}
 	appendAutoFinalizeEvent(root, autoStatusApplied, metrics)
-	proof, _ := BuildTerminalProof(root)
+	proof, facts := BuildTerminalProof(root)
 	applied := 1
 	if written.AlreadyApplied {
 		applied = 0
+	}
+	hasPendingSemantic := false
+	if !proof.Aligned && facts != nil {
+		_, _, _, ordered := countVolumeSemanticObjects(facts.CodeDrift, facts.DatabaseCognition)
+		hasPendingSemantic = len(ordered) > 0
 	}
 	result := autoResult{
 		Version: 1, Status: autoStatusApplied, Aligned: proof.Aligned, Attempted: 1, Applied: applied,
@@ -505,7 +511,7 @@ func handleRootOverviewUpdate(root, mcpServiceVersion string, in rootOverviewIn,
 		Metrics: metrics, Findings: machineFindings{}, RetryScope: []string{}, NextAction: "none",
 		TerminalProof: proof, RootOverviewResult: written,
 	}
-	applyAutoRefreshOutcome(&result, refreshSession)
+	applyAutoRefreshOutcome(&result, refreshSession, hasPendingSemantic)
 	return rootOverviewProgressFields(textResult(renderAutoResult(result)), recovered)
 }
 
@@ -529,6 +535,13 @@ func withRootOverviewProgress(result *mcp.CallToolResult, progress rootOverviewP
 func rootOverviewProgressFields(result *mcp.CallToolResult, progress rootOverviewProgress) *mcp.CallToolResult {
 	if result == nil || len(result.Content) != 1 {
 		return result
+	}
+	if fields, ok := result.StructuredContent.(map[string]any); ok {
+		fields["root_overview_recovered"] = progress.finished
+		fields["root_overview_formal_writes"] = progress.wrote
+		if progress.wrote {
+			fields["formal_writes_started"] = true
+		}
 	}
 	content, ok := result.Content[0].(*mcp.TextContent)
 	if !ok {

@@ -170,6 +170,26 @@ func saveAtomicBatchRecovery(root string, recovery atomicBatchRecovery) error {
 	return afs.AtomicWrite(path, append(data, '\n'))
 }
 
+// saveValidatedAtomicBatchRecovery verifies that a planned recovery receipt
+// round-trips through decodeAtomicBatchRecovery before writing it or starting
+// any formal Volume write, guaranteeing the planner can never persist an
+// unreadable active receipt.
+func saveValidatedAtomicBatchRecovery(root string, recovery atomicBatchRecovery) error {
+	data, err := json.MarshalIndent(recovery, "", "  ")
+	if err != nil {
+		return err
+	}
+	payload := append(data, '\n')
+	if _, err := decodeAtomicBatchRecovery(payload, recovery.BatchKey); err != nil {
+		return err
+	}
+	path := atomicBatchRecoveryPath(root, recovery.BatchKey)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return afs.AtomicWrite(path, payload)
+}
+
 func loadAtomicBatchRecovery(root, batchKey string) (*atomicBatchRecovery, error) {
 	data, err := os.ReadFile(atomicBatchRecoveryPath(root, batchKey))
 	if err != nil {
@@ -233,11 +253,12 @@ func decodeAtomicBatchRecovery(data []byte, batchKey string) (*atomicBatchRecove
 		seen[asset.Path] = true
 		seenVolumes[asset.VolumeID] = true
 	}
+	guardVolumes := map[string]bool{}
 	if recovery.Version == 4 {
 		if len(recovery.Guards) < 2 || len(recovery.Guards) > 4 {
 			return nil, fmt.Errorf("entries_batch_recovery_receipt_invalid")
 		}
-		guardVolumes, guardPaths := map[string]bool{}, map[string]bool{}
+		guardPaths := map[string]bool{}
 		previousVolume := ""
 		for _, guard := range recovery.Guards {
 			normalizedPath, pathErr := afs.NormalizeRelPath(guard.Path)
@@ -253,7 +274,14 @@ func decodeAtomicBatchRecovery(data []byte, batchKey string) (*atomicBatchRecove
 			return nil, fmt.Errorf("entries_batch_recovery_receipt_invalid")
 		}
 	}
-	if recovery.CodeBatchID != "" && (!validRecoverySHA256(recovery.CodeBatchID) || !seenVolumes["code"]) {
+	// A mixed v4 batch can change one Volume's bytes while the other Volume's
+	// Entries stay byte-identical and only its Baseline advances: that unchanged
+	// Volume is guarded rather than listed in Assets (and pre-fix rc6 receipts
+	// omitted it from Guards while naming both batch IDs alongside the written
+	// sibling Volume).
+	codeVolumeCovered := seenVolumes["code"] ||
+		(recovery.Version == 4 && (guardVolumes["code"] || (recovery.DatabaseBatchID != "" && seenVolumes["database"])))
+	if recovery.CodeBatchID != "" && (!validRecoverySHA256(recovery.CodeBatchID) || !codeVolumeCovered) {
 		return nil, fmt.Errorf("entries_batch_recovery_receipt_invalid")
 	}
 	if recovery.Version == 2 || (recovery.Version == 4 && recovery.DatabaseBatchID == "") {
@@ -262,7 +290,9 @@ func decodeAtomicBatchRecovery(data []byte, batchKey string) (*atomicBatchRecove
 		}
 		return &recovery, nil
 	}
-	if !validRecoverySHA256(recovery.DatabaseBatchID) || !seenVolumes["database"] ||
+	databaseVolumeCovered := seenVolumes["database"] ||
+		(recovery.Version == 4 && (guardVolumes["database"] || (recovery.CodeBatchID != "" && seenVolumes["code"])))
+	if !validRecoverySHA256(recovery.DatabaseBatchID) || !databaseVolumeCovered ||
 		len(recovery.DatabaseBindings) == 0 || len(recovery.DatabaseBindings) > machinecontract.EntriesBatchMaxItems {
 		return nil, fmt.Errorf("entries_batch_recovery_receipt_invalid")
 	}
@@ -395,6 +425,9 @@ func RollbackUpdateEntriesAtomicRecovery(root string, items []AtomicUpdateItem) 
 	states := make([]string, len(recovery.Assets))
 	for index, asset := range recovery.Assets {
 		path := filepath.Join(root, filepath.FromSlash(asset.Path))
+		if err := afs.SettlePendingAtomicWriteCAS(path); err != nil {
+			return fmt.Errorf("entries_rollback_exchange_unsettled: %s: %v", asset.VolumeID, err)
+		}
 		info, statErr := os.Lstat(path)
 		if statErr != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
 			return fmt.Errorf("entries_rollback_participant_changed: %s", asset.VolumeID)
@@ -427,7 +460,11 @@ func RollbackUpdateEntriesAtomicRecovery(root string, items []AtomicUpdateItem) 
 			return fmt.Errorf("entries_rollback_postcondition_failed: %s", asset.VolumeID)
 		}
 	}
-	if _, _, err := archiveAtomicBatchRecoveryByKey(root, recovery.BatchKey); err != nil {
+	// The history archive is the replay proof of an applied batch: a
+	// rolled-back receipt filed there read as one, so resubmitting the same
+	// batch skipped writing its active receipt and wrote the Volumes without
+	// a recovery point (audit G1-10). A rollback only clears its receipt.
+	if err := cleanupAtomicBatchRecovery(root, recovery.BatchKey); err != nil {
 		return fmt.Errorf("entries_rollback_archive_failed: %w", err)
 	}
 	return nil

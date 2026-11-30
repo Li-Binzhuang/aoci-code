@@ -16,9 +16,12 @@
 package cli
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"github.com/aoci-spec/aoci-code/internal/machinecontract"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -34,6 +37,11 @@ import (
 var beforeInitBaselineAdvance = func() {}
 
 func fingerprintInitPath(root, relativePath string) (baseline.Fingerprint, bool) {
+	// A path through a link is not this repository's file; reading it would
+	// follow the link out of the repository or block on a FIFO.
+	if hooks.FirstSymlinkUnder(root, relativePath) != "" {
+		return baseline.Fingerprint{}, false
+	}
 	fingerprint, err := baseline.HashFile(filepath.Join(root, filepath.FromSlash(relativePath)))
 	return fingerprint, err == nil
 }
@@ -50,6 +58,8 @@ func initAgentCandidatePaths(agent string) []string {
 		// Qoder CLI reads the same project-level .mcp.json Claude Code does;
 		// nothing else is written for it.
 		return []string{".mcp.json"}
+	case "pi":
+		return []string{".pi/mcp.json"}
 	default:
 		return nil
 	}
@@ -77,10 +87,21 @@ func advanceInitBaseline(
 	advanced := []string{}
 	conflicted := []string{}
 	for relativePath, expected := range expectedPostimages {
+		existing, recorded := currentBaseline.Files[relativePath]
+		// Under Managed Scope a path's role is the policy's decision: init
+		// advances only paths the Baseline already records and keeps their
+		// role, so an observe file stays observe and an excluded or not yet
+		// scanned path is left for scan to classify.
+		if currentBaseline.ManagedScope != nil && !recorded {
+			continue
+		}
 		fingerprint, ok := fingerprintInitPath(root, relativePath)
 		if !ok || fingerprint.SHA256 != expected.SHA256 {
 			conflicted = append(conflicted, relativePath)
 			continue
+		}
+		if recorded {
+			expected.Role = existing.Role
 		}
 		baseline.UpdateOne(currentBaseline, relativePath, expected)
 		advanced = append(advanced, relativePath)
@@ -109,9 +130,9 @@ func initAgentGuideCommand(
 		return "aoci index agent guide --agent " +
 			agent +
 			" --json"
-	case "qoder":
-		// The Guide has no Qoder-specific text; the Claude Code guide reads the
-		// same .mcp.json and the same AGENTS.md block.
+	case "qoder", "pi":
+		// The Guide has no Qoder- or Pi-specific text; both read an
+		// mcpServers file and the same AGENTS.md block as Claude Code.
 		return "aoci index agent guide --agent claude --json"
 	default:
 		return "aoci index agent guide --agent " +
@@ -149,7 +170,7 @@ func init() {
 				}
 			}
 			switch agent {
-			case "", "claude", "codex", "cursor", "opencode", "qoder", "all":
+			case "", "claude", "codex", "cursor", "opencode", "qoder", "pi", "all":
 			default:
 				return &ExitError{
 					Code: ExitConfig,
@@ -190,16 +211,19 @@ func init() {
 					return &ExitError{Code: ExitConfig, Msg: preflightErr.Error()}
 				}
 			}
+			// Refuse a symlinked or non-directory .aoci or .aoci/backups before
+			// init creates any directory or writes AGENTS.md so backups can
+			// never be redirected outside the repository or to another path.
+			if preflightErr := hooks.ValidateAgentsBackupDir(root); preflightErr != nil {
+				return &ExitError{Code: ExitConfig, Msg: preflightErr.Error()}
+			}
 
 			outputLines := []string{}
 			configExisted := true
 			newRepositoryAutomationMessage := ""
 			var scopeProposal *managedscope.Proposal
-			// Without Git anywhere under the root there is no ignore authority:
-			// .dvignore, .hgignore and the like are not read, so build output is
-			// a candidate unless excluded before the first scan (#184).
-			noIgnoreAuthority, noIgnoreIndexCount := false, 0
-			var initIndexPaths []string
+			var initialInventory afs.SafeInventorySummary
+			var initialIndexCount, outsideChildIndexCount int
 
 			if _, statErr := os.Stat(
 				config.FilePath(root),
@@ -237,6 +261,8 @@ func init() {
 				}
 			}
 
+			_, baselineExists, baselineErr := baseline.Load(root)
+			beforeFirstScan := baselineErr == nil && !baselineExists
 			if !configExisted {
 				cfg.SetNewProjectArtifactExclusions()
 				if setErr := cfg.SetAutomationMode(
@@ -260,24 +286,29 @@ func init() {
 				}
 				proposal := managedscope.BuildProposal(evaluation, scopeProfile, len(cfg.SafeInventoryHighRiskOptIn))
 				scopeProposal = &proposal
-				noIgnoreAuthority = !evaluation.SafeInventory.GitRepository && evaluation.SafeInventory.ChildRepositories == 0
-				noIgnoreIndexCount = evaluation.IndexCount
+				initialInventory, initialIndexCount = evaluation.SafeInventory, evaluation.IndexCount
+				paths := make([]string, 0, len(evaluation.Index))
 				for _, item := range evaluation.Index {
-					initIndexPaths = append(initIndexPaths, item.Path)
+					paths = append(paths, item.Path)
 				}
+				outsideChildIndexCount = indexPathsOutsideChildRepositories(root, paths)
 				if proposal.RequiresHumanApproval {
 					return &ExitError{Code: ExitConfig, MachineCode: "managed_scope_auto_authorization_blocked",
 						Msg: initialScopeBlockedDetail(evaluation, scopeProfile, len(cfg.SafeInventoryHighRiskOptIn))}
 				}
 
 				newRepositoryAutomationMessage = cliMessage("init.automation_default")
-			} else if _, baselineExists, baselineErr := baseline.Load(root); baselineErr == nil && !baselineExists {
+			} else if beforeFirstScan {
 				// A config written first (database source add, config set) does
 				// not make the first scan any less exposed to build output.
 				if evaluation, evaluationErr := managedscope.Build(root, cfg.EffectiveManagedScope(), managedscope.BuildOptions{
 					WalkOptions: cfg.WalkOptions(), CurationExclude: cfg.CurationExclude}); evaluationErr == nil {
-					noIgnoreAuthority = !evaluation.SafeInventory.GitRepository && evaluation.SafeInventory.ChildRepositories == 0
-					noIgnoreIndexCount = evaluation.IndexCount
+					initialInventory, initialIndexCount = evaluation.SafeInventory, evaluation.IndexCount
+					paths := make([]string, 0, len(evaluation.Index))
+					for _, item := range evaluation.Index {
+						paths = append(paths, item.Path)
+					}
+					outsideChildIndexCount = indexPathsOutsideChildRepositories(root, paths)
 				}
 			}
 
@@ -391,8 +422,18 @@ func init() {
 					scopeProposal.ExcludeObjects, scopeProposal.SafetyExcluded, scopeProposal.EstimatedWholeIndexTokens,
 					scopeProposal.RequiredHumanDecisions, formatDirectoryImpacts(scopeProposal.LargestDirectories)))
 			}
-			if noIgnoreAuthority && noIgnoreIndexCount > 0 {
-				outputLines = append(outputLines, cliMessage("init.no_ignore_authority", noIgnoreIndexCount, shellPathArgument(root)))
+			if beforeFirstScan && !initialInventory.GitRepository {
+				switch {
+				case initialInventory.ChildRepositories > 0:
+					// A container whose every source sits in a child
+					// repository has nothing outside Git's ignore scope.
+					if outsideChildIndexCount == 0 {
+						break
+					}
+					outputLines = append(outputLines, cliMessage("init.child_git_ignore_boundary", shellPathArgument(root)))
+				case initialIndexCount > 0:
+					outputLines = append(outputLines, cliMessage("init.no_ignore_authority", initialIndexCount, shellPathArgument(root)))
+				}
 			}
 
 			expectedPostimages := map[string]baseline.Fingerprint{}
@@ -464,7 +505,14 @@ func init() {
 					}
 				}
 
+				var writtenHostPaths []string
 				for _, agentName := range agents {
+					// Refuse a host file reached through a link before reading
+					// it: the fingerprint below would follow the link out of the
+					// repository, or block on a FIFO.
+					if link := hooks.FirstLinkedTarget(root, agentName, withHooks && (agentName == "claude" || agentName == "codex")); link != "" {
+						return hooks.MCPPathSymlinkError(link)
+					}
 					beforeInstall := map[string]baseline.Fingerprint{}
 					for _, relativePath := range initAgentCandidatePaths(agentName) {
 						if fingerprint, ok := fingerprintInitPath(root, relativePath); ok {
@@ -496,6 +544,7 @@ func init() {
 						before, existed := beforeInstall[relativePath]
 						if !existed || before.SHA256 != after.SHA256 {
 							expectedPostimages[relativePath] = after
+							writtenHostPaths = append(writtenHostPaths, relativePath)
 						}
 					}
 
@@ -534,6 +583,15 @@ func init() {
 					)
 					if fingerprint, ok := fingerprintInitPath(root, ".gitignore"); ok {
 						expectedPostimages[".gitignore"] = fingerprint
+					}
+				}
+
+				// Without Git no ignore file keeps the host configuration out of
+				// Managed Scope, so init excludes it by rule while the first scan
+				// is still ahead: a later exclusion is a coverage reduction.
+				if beforeFirstScan && !initialInventory.GitRepository {
+					if excluded := excludeHostConfigWithoutGit(root, cfg, writtenHostPaths); len(excluded) > 0 {
+						outputLines = append(outputLines, cliMessage("init.host_config_excluded", strings.Join(excluded, ", ")))
 					}
 				}
 
@@ -587,14 +645,12 @@ func init() {
 					baselineNote,
 				)
 			}
-			// A fresh repository learns what its first build costs while a
-			// narrower scope is still free (2026-11-02): scan prints the same
-			// estimate, but by then the roles are frozen.
-			if scopeProposal != nil {
-				outputLines = append(outputLines, initAuthoringEstimateLines(root, cfg, initIndexPaths)...)
-			}
-
 			if !flagQuiet {
+				// Measure the final index selection, including the files and
+				// ignore rules init wrote after the scope proposal.
+				if scopeProposal != nil {
+					outputLines = append(outputLines, initAuthoringEstimateLines(root)...)
+				}
 				fmt.Println(cliMessage("init.complete", root))
 
 				for _, line := range outputLines {
@@ -743,4 +799,71 @@ func formatDirectoryImpacts(impacts []managedscope.DirectoryImpact) string {
 			impact.Directory, impact.Index, impact.Observe, impact.Exclude))
 	}
 	return strings.Join(parts, "; ")
+}
+
+// indexPathsOutsideChildRepositories counts the index-role paths of a non-Git
+// container that sit in a directory no child Git repository holds: only those
+// lie outside every ignore file's reach. Files directly at the container root
+// are not counted: init writes its own there (AGENTS.md, .gitattributes, host
+// configuration), and the remedy the warning hands excludes directories.
+func indexPathsOutsideChildRepositories(root string, paths []string) int {
+	inChild := map[string]bool{"": false, ".": false}
+	var held func(dir string) bool
+	held = func(dir string) bool {
+		if value, known := inChild[dir]; known {
+			return value
+		}
+		_, err := os.Lstat(filepath.Join(root, filepath.FromSlash(dir), ".git"))
+		value := err == nil || held(path.Dir(dir))
+		inChild[dir] = value
+		return value
+	}
+	outside := 0
+	for _, item := range paths {
+		if dir := path.Dir(item); dir != "." && !held(dir) {
+			outside++
+		}
+	}
+	return outside
+}
+
+// excludeHostConfigWithoutGit adds one exclude rule per host configuration
+// file init wrote in this run (a user's own file it did not touch keeps its
+// role), for a root no Git repository governs, and reports the paths. The
+// rules go into the policy init saves next, on top of the effective policy
+// when the config carries none yet; a rule that already exists is left alone.
+func excludeHostConfigWithoutGit(root string, cfg *config.Config, candidates []string) []string {
+	if cfg == nil {
+		return nil
+	}
+	policy := cfg.EffectiveManagedScope()
+	existing := map[string]bool{}
+	for _, rule := range policy.Rules {
+		existing[rule.RuleID] = true
+	}
+	var added []string
+	for _, relativePath := range candidates {
+		if info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(relativePath))); err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		digest := sha256.Sum256([]byte(relativePath))
+		ruleID := fmt.Sprintf("host-config-%x", digest[:6])
+		if existing[ruleID] {
+			continue
+		}
+		existing[ruleID] = true
+		policy.Rules = append(policy.Rules, managedscope.Rule{RuleID: ruleID, Action: machinecontract.ScopeRoleExclude,
+			Pattern: relativePath, PatternKind: machinecontract.ScopePatternFile, Reason: "machine-bound agent host configuration",
+			Source: machinecontract.ScopeRuleUser, CreatedBy: "aoci init", Enabled: true})
+		added = append(added, relativePath)
+	}
+	if len(added) == 0 {
+		return nil
+	}
+	normalized, err := managedscope.Normalize(policy)
+	if err != nil {
+		return nil
+	}
+	cfg.ManagedScope = &normalized
+	return added
 }

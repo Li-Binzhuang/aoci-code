@@ -90,7 +90,7 @@ func Build(repositoryRoot, preparedAt string, candidates CandidateSet) (*Preview
 		}
 		curationPostBytes = append(curationPostBytes, '\n')
 	}
-	curationExclude := activeCurationExclusions(cfg.CurationExclude, curationPostDocument, oldBaseline)
+	curationExclude := curation.ActiveExclusions(root, cfg.CurationExclude, curationPostDocument, oldBaseline)
 	policy := cfg.EffectiveManagedScope()
 	budgetPolicy := cfg.EffectiveCognitionBudget()
 	budgetIdentity, err := cognitionbudget.Identity(budgetPolicy)
@@ -435,13 +435,30 @@ func Build(repositoryRoot, preparedAt string, candidates CandidateSet) (*Preview
 		}
 	}
 	projectedBytes := []byte(projected)
-	beforeReport, err := cognitionbudget.Build(root, indexBytes, budgetPolicy)
+	beforeReport, err := BuildBudgetReport(root, cfg, indexBytes, budgetPolicy)
 	if err != nil {
 		return nil, err
 	}
-	projection, err := cognitionbudget.ValidateProjected(root, indexBytes, projectedBytes, budgetPolicy)
+	// Under Volumes the projection cannot change an Entry (Entry candidates
+	// are refused above), so current and projected are the same measured
+	// Volume; the bands are still checked against every written Entry.
+	measured, wholeBytes, volumesBudget := BudgetMeasure(root, cfg, indexBytes)
+	projectedMeasured := projectedBytes
+	if volumesBudget {
+		projectedMeasured = measured
+	}
+	projection, err := cognitionbudget.ValidateProjected(root, measured, projectedMeasured, budgetPolicy)
 	if err != nil {
 		return nil, err
+	}
+	if volumesBudget {
+		// The projection cannot change an Entry, so its verdict is the
+		// report's, which carries the Meta quota and the Database Volume.
+		projection.Violations = append([]cognitionbudget.Violation{}, beforeReport.Violations...)
+		projection.Allowed = projection.Mode != machinecontract.BudgetModeEnforce || len(projection.Violations) == 0
+		projection.CurrentTokens = cognitionbudget.EstimateTokensOfSize(wholeBytes)
+		projection.ProjectedWholeIndexTokens = cognitionbudget.EstimateTokensOfSize(wholeBytes - len(indexBytes) + len(projectedBytes))
+		projection.BatchDeltaTokens = projection.ProjectedWholeIndexTokens - projection.CurrentTokens
 	}
 	if len(projection.Violations) > 0 {
 		return nil, fmt.Errorf("cognition_budget_exceeded: current=%d projected=%d target=%d warning=%d max=%d delta=%d violations=%d suggested=%v",
@@ -449,7 +466,7 @@ func Build(repositoryRoot, preparedAt string, candidates CandidateSet) (*Preview
 			projection.WarningTokens, projection.MaxTokens, projection.BatchDeltaTokens, len(projection.Violations), projection.SuggestedCompression)
 	}
 	plan.WholeIndexBefore = *beforeReport
-	afterReport, err := cognitionbudget.Build(root, projectedBytes, budgetPolicy)
+	afterReport, err := BuildBudgetReport(root, cfg, projectedBytes, budgetPolicy)
 	if err != nil {
 		return nil, err
 	}
@@ -473,6 +490,21 @@ func Build(repositoryRoot, preparedAt string, candidates CandidateSet) (*Preview
 		fingerprint := baseline.HashBytes(cfg.IndexPath, projectedBytes)
 		fingerprint.Role = machinecontract.ScopeRoleIndex
 		postBaseline.Files[cfg.IndexPath] = fingerprint
+	}
+	// A Plan that moves no formal byte keeps the Baseline's, updated_at
+	// included, as a Baseline save does (#173). Re-stamping it made an aligned
+	// activation look like work once the clock passed a second, so the review
+	// posture saved a preview and asked for approval on an aligned repository.
+	// A Plan that changes the index or Curation keeps the PreparedAt stamp, so
+	// a preview an earlier release built and approved rebuilds to the same
+	// envelope after an upgrade.
+	if oldBaseline.UpdatedAt != "" && len(baselineBytes) > 0 &&
+		bytes.Equal(indexBytes, projectedBytes) && bytes.Equal(curationBytes, curationPostBytes) {
+		unchanged := postBaseline
+		unchanged.UpdatedAt = oldBaseline.UpdatedAt
+		if same, marshalErr := baseline.MarshalExact(&unchanged); marshalErr == nil && bytes.Equal(same, baselineBytes) {
+			postBaseline.UpdatedAt = oldBaseline.UpdatedAt
+		}
 	}
 	baselinePostBytes, err := baseline.MarshalExact(&postBaseline)
 	if err != nil {
@@ -578,20 +610,6 @@ func normalizeCandidateSet(value CandidateSet) (CandidateSet, error) {
 	sort.Slice(value.Entries, func(i, j int) bool { return value.Entries[i].Path < value.Entries[j].Path })
 	sort.Slice(value.Dispositions, func(i, j int) bool { return value.Dispositions[i].SourcePath < value.Dispositions[j].SourcePath })
 	return value, nil
-}
-
-func activeCurationExclusions(configured []string, document *curation.Document, active *baseline.Baseline) []string {
-	result := append([]string{}, configured...)
-	if document != nil && active != nil {
-		for _, decision := range document.Decisions {
-			fingerprint, exists := active.Files[decision.Path]
-			if decision.Decision == curation.DecisionExclude && exists && fingerprint.SHA256 == decision.SourceSHA256 {
-				result = append(result, decision.Path)
-			}
-		}
-	}
-	sort.Strings(result)
-	return deduplicate(result)
 }
 
 func entriesByPath(document *index.Document) (map[string]*index.Entry, error) {

@@ -35,6 +35,7 @@ import (
 	"github.com/aoci-spec/aoci-code/internal/baseline"
 	"github.com/aoci-spec/aoci-code/internal/config"
 	afs "github.com/aoci-spec/aoci-code/internal/fs"
+	"github.com/aoci-spec/aoci-code/internal/machinecontract"
 	"github.com/aoci-spec/aoci-code/internal/testkit"
 )
 
@@ -390,7 +391,7 @@ func TestInitInvalidAgentRejected(t *testing.T) {
 	if !errors.As(err, &ee) || ee.Code != ExitConfig {
 		t.Fatalf("应为 ExitConfig 的 ExitError: %v", err)
 	}
-	if !strings.Contains(ee.Msg, "claude/codex/cursor/opencode/qoder/all") {
+	if !strings.Contains(ee.Msg, "claude/codex/cursor/opencode/qoder/pi/all") {
 		t.Fatalf("拒绝文案应列出合法值: %q", ee.Msg)
 	}
 	if _, serr := os.Stat(filepath.Join(root, ".aoci")); !os.IsNotExist(serr) {
@@ -488,10 +489,10 @@ func TestInitCodexHooksConflictIsZeroWrite(t *testing.T) {
 
 // Without Git there is no ignore authority (#184): init says so, names the
 // index candidate count, and hands the pre-scan exclude command for this root.
-// A Git root, or a container whose sources live in a child Git repository,
-// keeps its ignore files and gets no warning.
-func TestInitWarnsWhenNoGitIgnoreAuthority(t *testing.T) {
-	for _, layout := range []string{"plain", "git", "child"} {
+// A Git root gets no warning. A container with a child Git repository gets
+// a narrower warning about files outside that repository.
+func TestInitWarnsAboutGitIgnoreScopeBeforeScan(t *testing.T) {
+	for _, layout := range []string{"plain", "git", "child", "child-only"} {
 		t.Run(layout, func(t *testing.T) {
 			root := filepath.Join(t.TempDir(), "my repo")
 			if err := os.Mkdir(root, 0o755); err != nil {
@@ -501,16 +502,21 @@ func TestInitWarnsWhenNoGitIgnoreAuthority(t *testing.T) {
 			switch layout {
 			case "git":
 				testkit.InitGit(t, root)
-			case "child":
+			case "child", "child-only":
 				source = filepath.Join(root, "app")
 				if err := os.Mkdir(source, 0o755); err != nil {
 					t.Fatal(err)
 				}
 				testkit.InitGit(t, source)
+				testkit.WriteFile(t, source, ".gitignore", "Intermediate/\n")
+				if layout == "child" {
+					testkit.WriteFile(t, root, "tools/generated.go", "package tools\n")
+				}
 			}
 			testkit.WriteFile(t, source, "main.go", "package main\n")
 			testkit.WriteFile(t, source, "Intermediate/Build/Generated.gen.h", "#pragma once\n")
-			output, _, stderr, code := runCLIPrinted(t, root, "init", "--agent=", "--hooks=false", "--here=false", "--locale=en-US")
+			initArgs := []string{"init", "--agent=", "--hooks=false", "--here=false"}
+			output, _, stderr, code := runCLIPrinted(t, root, append(initArgs, "--locale=en-US")...)
 			if code != ExitOK {
 				t.Fatalf("init failed: exit %d\n%s", code, stderr)
 			}
@@ -518,12 +524,39 @@ func TestInitWarnsWhenNoGitIgnoreAuthority(t *testing.T) {
 			if warned != (layout == "plain") {
 				t.Fatalf("%s: warned=%t\n%s", layout, warned, output)
 			}
+			const outsideWarning = "Git ignore rules apply only inside the container's child Git repositories"
+			warnedOutside := strings.Contains(output, outsideWarning)
+			if warnedOutside != (layout == "child") {
+				t.Fatalf("%s: warned about files outside child repositories=%t\n%s", layout, warnedOutside, output)
+			}
 			if warned && runtime.GOOS != "windows" && !strings.Contains(output, "--repo '"+root+"' scope") {
 				t.Fatalf("a root with a space must be handed quoted:\n%s", output)
 			}
 			if warned && (!strings.Contains(output, "2 files are index candidates now") ||
 				!strings.Contains(output, "aoci --repo "+shellPathArgument(root)+" scope rule add later --action exclude")) {
 				t.Fatalf("warning must name the count and this root's command:\n%s", output)
+			}
+			if layout == "child-only" {
+				// The files init itself wrote at the container root are not
+				// sources outside the children.
+				output, _, stderr, code = runCLIPrinted(t, root, initArgs...)
+				if code != ExitOK || strings.Contains(output, outsideWarning) {
+					t.Fatalf("a container with nothing outside its children must stay quiet: exit %d\n%s\n%s", code, output, stderr)
+				}
+			}
+			if layout == "child" {
+				if !strings.Contains(output, "aoci --repo "+shellPathArgument(root)+" scope rule add later --action exclude") {
+					t.Fatalf("warning must show an exclusion command for the container:\n%s", output)
+				}
+				output, _, stderr, code = runCLIPrinted(t, root, initArgs...)
+				if code != ExitOK || !strings.Contains(output, outsideWarning) {
+					t.Fatalf("init with an existing config before scan: exit %d\n%s\n%s", code, output, stderr)
+				}
+				mustCLI(t, root, "scan")
+				output, _, stderr, code = runCLIPrinted(t, root, initArgs...)
+				if code != ExitOK || strings.Contains(output, outsideWarning) {
+					t.Fatalf("init after scan: exit %d\n%s\n%s", code, output, stderr)
+				}
 			}
 		})
 	}
@@ -567,5 +600,112 @@ func TestInitWarnsWhenConfigPrecedesFirstInit(t *testing.T) {
 	output, _, _, _ = runCLIPrinted(t, root, "init", "--agent=", "--hooks=false", "--here=false")
 	if strings.Contains(output, warning) {
 		t.Fatalf("an unreadable Baseline must not be taken for a first scan:\n%s", output)
+	}
+}
+
+// Without Git, no ignore file keeps the host configuration init writes out of
+// Managed Scope; init excludes it by rule before the first scan. Under Git the
+// .gitignore entry does that and no rule is added.
+func TestInitExcludesHostConfigWithoutGit(t *testing.T) {
+	for _, withGit := range []bool{false, true} {
+		root := filepath.Join(t.TempDir(), "repo")
+		testkit.WriteFile(t, root, "main.go", "package main\n")
+		if withGit {
+			testkit.InitGit(t, root)
+		}
+		if _, _, stderr, code := runCLIPrinted(t, root, "init", "--agent=pi", "--hooks=false", "--here=false", "--locale=en-US"); code != ExitOK {
+			t.Fatalf("init: exit %d\n%s", code, stderr)
+		}
+		cfg, err := config.LoadReadOnly(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ruled := false
+		for _, rule := range cfg.EffectiveManagedScope().Rules {
+			ruled = ruled || (rule.Pattern == ".pi/mcp.json" && rule.Action == "exclude")
+		}
+		if ruled == withGit {
+			t.Fatalf("git=%t: host configuration exclude rule present=%t", withGit, ruled)
+		}
+		mustCLI(t, root, "scan")
+		explain := mustCLI(t, root, "scope", "explain", ".pi/mcp.json")
+		if !strings.Contains(explain, "=> exclude") {
+			t.Fatalf("git=%t: .pi/mcp.json must stay out of the index: %s", withGit, explain)
+		}
+	}
+}
+
+// A config written before init still gets the exclusion; a host file init did
+// not write (a user's own .claude/settings.json under --hooks=false) keeps its
+// role.
+func TestInitHostConfigExclusionEdges(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "repo")
+	testkit.WriteFile(t, root, "main.go", "package main\n")
+	testkit.WriteFile(t, root, ".claude/settings.json", "{}\n")
+	cfg, err := config.LoadBase(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Save(root, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, stderr, code := runCLIPrinted(t, root, "init", "--agent=claude", "--hooks=false", "--here=false"); code != ExitOK {
+		t.Fatalf("init: exit %d\n%s", code, stderr)
+	}
+	mustCLI(t, root, "scan")
+	if out := mustCLI(t, root, "scope", "explain", ".mcp.json"); !strings.Contains(out, "=> exclude") {
+		t.Fatalf("the .mcp.json init wrote must be excluded with a config written first: %s", out)
+	}
+	if out := mustCLI(t, root, "scope", "explain", ".claude/settings.json"); !strings.Contains(out, "=> index") {
+		t.Fatalf("a settings file init did not write must keep its role: %s", out)
+	}
+
+}
+
+// Under Managed Scope init advances only recorded paths and keeps their role:
+// an observe AGENTS.md stays observe, and a path the Baseline never recorded
+// is left for scan to classify.
+func TestInitBaselineAdvanceKeepsManagedScopeRoles(t *testing.T) {
+	root := t.TempDir()
+	if _, err := runInit(t, root, "--agent=", "--hooks=false"); err != nil {
+		t.Fatal(err)
+	}
+	agentsPath := filepath.Join(root, "AGENTS.md")
+	data, err := os.ReadFile(agentsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(agentsPath, []byte(strings.Replace(string(data), "<!-- aoci:end -->", "# stale\n<!-- aoci:end -->", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	agents, err := baseline.HashFile(agentsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agents.Role = machinecontract.ScopeRoleObserve
+	state := baseline.NewBaseline(map[string]baseline.Fingerprint{"AGENTS.md": agents})
+	state.ManagedScope = &baseline.ManagedScopeState{Version: machinecontract.ManagedScopeBaselineV1, PolicyIdentity: strings.Repeat("a", 64), ObserveChangePolicy: machinecontract.ObserveChangeInformational}
+	if err := baseline.Save(root, state); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runInit(t, root, "--agent=claude", "--hooks=false"); err != nil {
+		t.Fatal(err)
+	}
+	after, exists, err := baseline.Load(root)
+	if err != nil || !exists {
+		t.Fatalf("load Baseline: exists=%t err=%v", exists, err)
+	}
+	disk, err := baseline.HashFile(agentsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := after.Files["AGENTS.md"]
+	if got.SHA256 != disk.SHA256 || got.Role != machinecontract.ScopeRoleObserve {
+		t.Fatalf("AGENTS.md = %+v, want postimage %s with role observe", got, disk.SHA256)
+	}
+	for rel := range after.Files {
+		if rel != "AGENTS.md" {
+			t.Fatalf("init added unrecorded path %q under Managed Scope", rel)
+		}
 	}
 }

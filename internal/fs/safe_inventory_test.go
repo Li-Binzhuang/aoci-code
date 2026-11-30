@@ -104,16 +104,30 @@ func TestSameGitRootPathNormalizesWindowsGitOutput(t *testing.T) {
 	}
 }
 
-func TestSameGitRootPathResolvesSymlinkedComponents(t *testing.T) {
+func createTestJunction(link, target string) error {
+	if output, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
+		return fmt.Errorf("create test junction: %w: %s", err, output)
+	}
+	return nil
+}
+
+func TestSameGitRootPathResolvesDirectoryAliases(t *testing.T) {
 	root := t.TempDir()
 	alias := filepath.Join(filepath.Dir(root), filepath.Base(root)+"-alias")
-	if err := os.Symlink(root, alias); err != nil {
+	var err error
+	if runtime.GOOS == "windows" {
+		// A directory junction exercises file identity without symlink privileges.
+		err = createTestJunction(alias, root)
+	} else {
+		err = os.Symlink(root, alias)
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 	// git prints the resolved toplevel, so a --repo spelled through the alias
 	// must still be recognized as this repository rather than foreign.
 	if !sameGitRootPath(root, alias, runtime.GOOS) {
-		t.Fatal("a symlinked --repo spelling must identify the same Git root")
+		t.Fatal("a --repo directory alias must identify the same Git root")
 	}
 	foreign := filepath.Join(filepath.Dir(root), filepath.Base(root)+"-foreign")
 	if err := os.MkdirAll(foreign, 0o755); err != nil {
@@ -952,5 +966,43 @@ func TestLogsAndRunDirectoriesAreConfiguredNotBuiltIn(t *testing.T) {
 	}
 	if !containsPath(report.ManagedCandidates, "logs/collector.go") || containsPath(report.ManagedCandidates, "logs/today.log") {
 		t.Fatalf("without the configured name a logs/ module is source and its log file is not: %#v", report.ManagedCandidates)
+	}
+}
+
+// A path Git still lists under a directory that became a symbolic link is a
+// filesystem boundary, not a candidate: reading it would read outside the
+// repository (audit G4-02).
+func TestSafeInventoryRefusesAPathUnderALinkedDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation needs a privilege on Windows")
+	}
+	root := t.TempDir()
+	gitCommand(t, root, "init", "-q")
+	mustWrite(t, root, "sub/file.go", "package sub\n")
+	mustWrite(t, root, "main.go", "package main\n")
+	gitCommand(t, root, "add", "-A")
+	outside := t.TempDir()
+	mustWrite(t, outside, "file.go", "package sub // outside\n")
+	if err := os.RemoveAll(filepath.Join(root, "sub")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "sub")); err != nil {
+		t.Fatal(err)
+	}
+	report, err := BuildSafeInventory(root, WalkOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, candidate := range report.ManagedCandidates {
+		if candidate == "sub/file.go" {
+			t.Fatal("a path under a linked directory must not be a managed candidate")
+		}
+	}
+	found := false
+	for _, exclusion := range report.Exclusions {
+		found = found || (exclusion.PathSummary == "sub/file.go" && exclusion.Category == SafetyUnsafe)
+	}
+	if !found {
+		t.Fatalf("the path must be reported as a filesystem boundary: %+v", report.Exclusions)
 	}
 }

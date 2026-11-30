@@ -52,7 +52,17 @@ type atomicCASIntent struct {
 }
 
 var beforeAtomicCASExchange = func(string) {}
+
+// afterAtomicCASIntent runs between the intent write and the swap write; tests
+// stop there to prove the state a process leaves at that instant recovers.
+var afterAtomicCASIntent = func(string) {}
 var exchangeAtomicPathsPlatform = exchangeAtomicPaths
+
+// AtomicExchangeUnsupportedFilesystem is the stable token of a governed write
+// refused because the volume lacks the platform's atomic replacement (ReFS
+// on Windows, #210). The bracketed suffix names the file system.
+const AtomicExchangeUnsupportedFilesystem = "atomic_exchange_unsupported_filesystem"
+
 var beforeAtomicCreatePublish = func(string) {}
 var publishAtomicCreatePlatform = publishAtomicCreate
 var beforeAtomicMovePublish = func(string, string) {}
@@ -61,6 +71,13 @@ var beforeAtomicMovePublish = func(string, string) {}
 // Permissions: a new file is 0644; an existing target keeps its current permissions.
 func AtomicWrite(targetPath string, data []byte) error {
 	return atomicWrite(targetPath, data)
+}
+
+// AtomicWriteKeepingTarget publishes by rename alone. If the rename fails,
+// the old target stays at its original name, including on Windows where
+// AtomicWrite can fall back to moving the target aside.
+func AtomicWriteKeepingTarget(targetPath string, data []byte) error {
+	return stageAtomicWrite(targetPath, data, nil, "")
 }
 
 // AtomicWriteMode publishes with exactly the given file mode, also when it
@@ -178,6 +195,12 @@ func AtomicMoveCAS(sourcePath, recoveryPath, expectedSHA256 string) error {
 	}
 	captured, err := atomicFileSHA256(absRecovery)
 	if err == nil && captured == expectedSHA256 {
+		// A degraded publish (link then unlink, or copy then remove) can
+		// leave the source behind; a move that did not remove it did not
+		// move, and a rollback would leave the formal asset in place.
+		if _, srcErr := os.Lstat(absSource); !os.IsNotExist(srcErr) {
+			return fmt.Errorf("%w: moved bytes are at %s but the source remains at %s", ErrAtomicCASRecovery, absRecovery, absSource)
+		}
 		return nil
 	}
 	// The moved bytes are third-party state. Preserve them and attempt to put
@@ -259,9 +282,6 @@ func AtomicWriteCAS(targetPath string, data []byte, expectedSHA256 string) error
 		return fmt.Errorf("读取CAS目标权限失败: %w", err)
 	}
 	targetPerm := targetInfo.Mode().Perm()
-	if err := atomicWriteWithPerm(swapPath, data, &targetPerm); err != nil {
-		return fmt.Errorf("准备CAS交换文件失败: %w", err)
-	}
 	newDigest := sha256.Sum256(data)
 	intent := atomicCASIntent{
 		ExpectedSHA256: expectedSHA256,
@@ -269,12 +289,19 @@ func AtomicWriteCAS(targetPath string, data []byte, expectedSHA256 string) error
 	}
 	intentData, err := json.Marshal(intent)
 	if err != nil {
-		_ = os.Remove(swapPath)
 		return fmt.Errorf("序列化CAS恢复意图失败: %w", err)
 	}
+	// The intent goes first. A process stopped between the two writes then
+	// leaves an intent without a swap over an untouched target, which
+	// recoverAtomicCAS clears with zero writes; the other order left a swap
+	// without an intent, which recovery refuses forever (audit G1-01).
 	if err := AtomicWrite(intentPath, intentData); err != nil {
-		_ = os.Remove(swapPath)
 		return fmt.Errorf("写入CAS恢复意图失败: %w", err)
+	}
+	afterAtomicCASIntent(absTarget)
+	if err := atomicWriteWithPerm(swapPath, data, &targetPerm); err != nil {
+		_ = os.Remove(intentPath)
+		return fmt.Errorf("准备CAS交换文件失败: %w", err)
 	}
 
 	beforeAtomicCASExchange(absTarget)
@@ -324,9 +351,82 @@ func RecoverAtomicWriteCAS(targetPath string) error {
 	return recoverAtomicCAS(absTarget, absTarget+".aoci-cas.swap", absTarget+".aoci-cas.intent")
 }
 
+// SettlePendingAtomicWriteCAS runs RecoverAtomicWriteCAS only when a cut
+// exchange left its intent or swap beside targetPath, so the common case takes
+// no lock. Every resume, rollback, or status that judges a formal asset's bytes
+// against a preimage and a postimage calls it first: judging the target alone
+// let a resume see the postimage, skip the write that would have cleaned up,
+// and leave the intent blocking Overview for good (audit G1-02).
+func SettlePendingAtomicWriteCAS(targetPath string) error {
+	for _, suffix := range []string{".aoci-cas.intent", ".aoci-cas.swap"} {
+		if _, err := os.Lstat(targetPath + suffix); err == nil {
+			return RecoverAtomicWriteCAS(targetPath)
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
+}
+
+// SettledAtomicWriteCASSHA256 is the read-only view of
+// SettlePendingAtomicWriteCAS: the SHA-256 the target will hold once a cut
+// exchange is settled, without settling it. pending is false when no exchange
+// is cut, and the caller reads the target as usual. A status that must write
+// nothing judges a cut exchange by this view, and leaves the settling to the
+// resume or rollback that owns it (rv34).
+func SettledAtomicWriteCASSHA256(targetPath string) (sha string, pending bool, err error) {
+	swapPath, intentPath := targetPath+".aoci-cas.swap", targetPath+".aoci-cas.intent"
+	intentData, err := os.ReadFile(intentPath)
+	if os.IsNotExist(err) {
+		if _, swapErr := os.Lstat(swapPath); swapErr == nil {
+			return "", true, fmt.Errorf("%w: swap without intent %s", ErrAtomicCASRecovery, swapPath)
+		}
+		return "", false, nil
+	}
+	if err != nil {
+		return "", true, fmt.Errorf("%w: %v", ErrAtomicCASRecovery, err)
+	}
+	var intent atomicCASIntent
+	if err := json.Unmarshal(intentData, &intent); err != nil {
+		return "", true, fmt.Errorf("%w: %v", ErrAtomicCASRecovery, err)
+	}
+	effectiveSwap, err := effectiveAtomicExchangeSwap(swapPath)
+	if err != nil {
+		return "", true, fmt.Errorf("%w: %v", ErrAtomicCASRecovery, err)
+	}
+	targetSHA, targetErr := atomicFileSHA256(targetPath)
+	swapSHA, swapErr := atomicFileSHA256(effectiveSwap)
+	switch {
+	case os.IsNotExist(swapErr) && targetErr == nil:
+		return targetSHA, true, nil
+	case targetErr != nil || swapErr != nil:
+		return "", true, fmt.Errorf("%w: target=%v swap=%v", ErrAtomicCASRecovery, targetErr, swapErr)
+	case swapSHA == intent.NewSHA256, swapSHA == intent.ExpectedSHA256:
+		return targetSHA, true, nil
+	case targetSHA == intent.NewSHA256:
+		// Settling restores the third-party bytes the swap captured.
+		return swapSHA, true, nil
+	default:
+		return "", true, fmt.Errorf("%w: target and swap both hold unplanned bytes", ErrAtomicCASRecovery)
+	}
+}
+
 func atomicCASLockPath(targetPath string) string {
 	digest := sha256.Sum256([]byte(targetPath))
-	return filepath.Join(os.TempDir(), "aoci-cas-locks", hex.EncodeToString(digest[:])+".lock")
+	return filepath.Join(atomicCASLockDir(), hex.EncodeToString(digest[:])+".lock")
+}
+
+// atomicCASLockDir is the shared temporary lock directory while it belongs to
+// this user. Another user's directory there (a multi-user host, audit G1-06)
+// cannot take this user's lock files, so this user gets its own; keeping the
+// shared name otherwise keeps every binary of one user on the same locks.
+func atomicCASLockDir() string {
+	shared := filepath.Join(os.TempDir(), "aoci-cas-locks")
+	info, err := os.Lstat(shared)
+	if err != nil || (info.IsDir() && ownedByCurrentUser(info)) {
+		return shared
+	}
+	return shared + "-" + currentUserTag()
 }
 
 func atomicFileSHA256(path string) (string, error) {
@@ -445,6 +545,10 @@ func atomicWrite(targetPath string, data []byte) error {
 }
 
 func atomicWriteWithPerm(targetPath string, data []byte, requestedPerm *os.FileMode) error {
+	return stageAtomicWrite(targetPath, data, requestedPerm, runtime.GOOS)
+}
+
+func stageAtomicWrite(targetPath string, data []byte, requestedPerm *os.FileMode, renameFallbackOS string) error {
 	dir := filepath.Dir(targetPath)
 
 	// Remember an existing target's permissions so the rename keeps them
@@ -485,7 +589,7 @@ func atomicWriteWithPerm(targetPath string, data []byte, requestedPerm *os.FileM
 		return fmt.Errorf("设置权限失败: %w", err)
 	}
 	// rename first (the normal path on POSIX and Windows overwrites atomically)
-	return publishAtomicRename(tmpName, targetPath, runtime.GOOS, os.Rename, os.Remove)
+	return publishAtomicRename(tmpName, targetPath, renameFallbackOS, os.Rename, os.Remove)
 }
 
 // publishAtomicRename finishes the publication: a normal rename, and only on Windows one non-atomic

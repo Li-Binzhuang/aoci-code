@@ -192,6 +192,26 @@ Cursor version before adding it manually:
 
 This limitation must remain visible in compatibility claims; a reference template is not native-host validation.
 
+## Pi
+
+```bash
+aoci --repo /absolute/path/to/repository init --agent pi
+```
+
+Pi reads project MCP servers from `.pi/mcp.json` once the project is trusted
+in Pi, in the `mcpServers` shape `.mcp.json` uses, and reads a repository-root
+`AGENTS.md` on its own. `init --agent pi` merges the `aoci` server into that
+file, keeps it out of Git and Managed Scope, writes the managed `AGENTS.md`
+block, and installs nothing else: Pi's hooks are TypeScript extensions, which
+AOCI does not ship (`--hooks` is reported as ignored). Transport settings stay
+at the defaults because Pi's tool-result window has not been measured.
+
+Validated: Pi (`@earendil-works/pi-coding-agent` 1.6.0) lists the server from
+that file as connected with its nine tools in `pi mcp list --json` once the
+project is trusted. An agent run that calls the tools was not exercised here.
+In a directory no Git repository governs, `init` excludes `.pi/mcp.json` from
+Managed Scope by rule before the first scan, as it does for every host file.
+
 ## Qoder
 
 ```bash

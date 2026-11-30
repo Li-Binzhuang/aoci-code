@@ -6,7 +6,7 @@
 
 [🇺🇸 English](README.md) | 🇨🇳 简体中文
 
-![Status](https://img.shields.io/badge/status-v0.2.0--rc3-brightgreen)
+![Status](https://img.shields.io/badge/status-v0.2.0--rc7-brightgreen)
 ![Runtime](https://img.shields.io/badge/runtime-local--first-blue)
 ![MCP](https://img.shields.io/badge/MCP-9%20tools-6f42c1)
 ![License](https://img.shields.io/badge/license-FSL--1.1--MIT-blue)
@@ -29,7 +29,7 @@ https://github.com/user-attachments/assets/78fcbeeb-013a-4ad3-aeee-c1dc303d2501
 
 2.1 **首次建立索引需要时间。** Agent 要读完全部受管文件并逐个撰写条目，系统越大耗时越长：20 万行代码大约需要 1 小时，具体取决于所用模型和 Agent 的速度。索引按批次建立，中途中断后可以继续。
 
-2.2 **有数据库的系统，建议再建数据库索引。** 目前支持 MySQL、PostgreSQL，以及受限支持的 openGauss 6.0.5。MySQL 支持 5.7.6 及以上版本，不支持 MariaDB。先建代码索引，再建数据库索引，代码认知与表级认知一起交付时，Agent 对系统的理解更完整。
+2.2 **有数据库的系统，建议再建数据库索引。** 目前支持 MySQL、PostgreSQL，以及受限支持的 openGauss 6.0.5 和 SQLite。MySQL 支持 5.7.6 及以上版本，不支持 MariaDB。先建代码索引，再建数据库索引，代码认知与表级认知一起交付时，Agent 对系统的理解更完整。
 
 2.3 **只读你的系统，不联网，不存凭据。** AOCI-CODE 只读取源码和数据库的表结构，不读业务数据；写入的只有项目目录内的索引文件和自身状态，以及用户缓存目录里状态页的登记记录。它不访问互联网、不上传任何内容，唯一会打开的连接是你声明的数据库（只取表结构）和它自己的本机回环状态页。数据库凭据只通过环境变量名引用，从不保存。索引内容由你自己的 Agent 在本地撰写，走的是你已经在用的模型通道，AOCI-CODE 不引入任何新的数据出口。
 
@@ -72,7 +72,7 @@ Agent 会用 `aoci ui --detach --json` 在后台启动面板并把链接交给�
 
 索引由 AOCI 的 MCP 工具创作，而 `init` 刚写入的 MCP server 在当时那个会话里还没有加载，所以建立索引必须放在重启之后。支持动态加载 MCP 的宿主可能不必重启；判断方法见“宿主集成”。
 
-如果你的项目有数据库（目前支持 MySQL、PostgreSQL，以及受限支持的 openGauss 6.0.5），推荐再建立数据库索引。先按“Database Cognition”一节声明数据源，并在宿主环境里提供连接串环境变量（AOCI 不保存凭据），然后输入：
+如果你的项目有数据库（目前支持 MySQL、PostgreSQL，以及受限支持的 openGauss 6.0.5 和 SQLite），推荐再建立数据库索引。先按“Database Cognition”一节声明数据源，服务端数据库还要在宿主环境里提供连接串环境变量（AOCI 不保存凭据；SQLite 数据源改用 `--path` 指定文件），然后输入：
 
 ```text
 请建立这个项目的数据库AOCI索引。
@@ -125,7 +125,7 @@ Root、Meta 与参与其中的对象 Volume 共同组成当前 Whole-Index。在
 
 ## 🔌 手动接入
 
-请从 canonical source 获取 AOCI-CODE，或使用 GitHub Releases 提供的签名包。使用预构建二进制前，请按[安装指南](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/install.md#signed-github-release-packages)选择基础、推荐或完整校验层级，并准确说明已完成的层级。请把本 README 和已验证二进制的稳定绝对路径交给 Codex、Claude Code、Cursor、OpenCode 等受信任 AI Agent。AI Agent 可以按照项目内的说明运行初始化、完成 MCP 接入并建立第一份索引。
+请从 canonical source 获取 AOCI-CODE，或使用 GitHub Releases 提供的签名包。使用预构建二进制前，请按[安装指南](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/install.md#signed-github-release-packages)选择基础、推荐或完整校验层级，并准确说明已完成的层级。请把本 README 和已验证二进制的稳定绝对路径交给 Codex、Claude Code、Cursor、OpenCode 等受信任 AI Agent。AI Agent 可以按照项目内的说明运行初始化、完成 MCP 接入并建立第一份索引。
 
 首次生成完整认知所需时间取决于仓库规模。正常接入过程包括：准备二进制文件、让 AI Agent 或用户初始化目标仓库、在宿主中提出“建立索引”、验证对齐。后续开发不需要在每个需求末尾重复提醒“维护索引”；项目规则和 AOCI MCP 工作流会在受管对象变化后引导 AI Agent 完成增量认知维护。
 
@@ -140,27 +140,27 @@ AOCI-CODE 接入的是 MCP 宿主，不直接接入模型供应商 API。DeepSee
 AI Agent 或宿主支持标准 stdio MCP 并能遵循工具合同时才能使用 AOCI-CODE；仅凭模型名称
 无法判断兼容性。
 
-签名包路线和可执行验证命令见[安装指南](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/install.md#signed-github-release-packages)；下面仍保留从源码构建的路线。
+签名包路线和可执行验证命令见[安装指南](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/install.md#signed-github-release-packages)；下面仍保留从源码构建的路线。
 
 ### 1. 📦 当前版本：使用经验证的软件包或从源码构建
 
 > [!IMPORTANT]
-> AOCI-CODE v0.2.0-rc3 是当前发布版本。它是采用 FSL-1.1-MIT 的 Fair Source/source-available 软件；具体条款见 [LICENSE](LICENSE)。可以从 canonical source 构建，也可以使用 [v0.2.0-rc3 GitHub Release](https://github.com/aoci-spec/aoci-code/releases/tag/v0.2.0-rc3) 提供的签名包；使用前请遵循[发布验证流程](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/install.md#signed-github-release-packages)。
+> AOCI-CODE v0.2.0-rc7 是当前发布版本。它是采用 FSL-1.1-MIT 的 Fair Source/source-available 软件；具体条款见 [LICENSE](LICENSE)。可以从 canonical source 构建，也可以使用 [v0.2.0-rc7 GitHub Release](https://github.com/aoci-spec/aoci-code/releases/tag/v0.2.0-rc7) 提供的签名包；使用前请遵循[发布验证流程](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/install.md#signed-github-release-packages)。
 
-签名 Release 二进制报告 `aoci version 0.2.0-rc3`。源码构建则报告由精确
+签名 Release 二进制报告 `aoci version 0.2.0-rc7`。源码构建则报告由精确
 Git checkout 派生的版本，例如 Release tag 之后的
-`v0.2.0-rc3-1-g<short-commit>`；工作树不干净时还会带 `-dirty`，并单独报告
+`v0.2.0-rc7-1-g<short-commit>`；工作树不干净时还会带 `-dirty`，并单独报告
 Git commit。二者表示不同构建输入，不是版本冲突。
 
 使用 GitHub CLI 下载前先完成认证，再下载带 tag 的 Release 资产：
 
 ```bash
 gh auth login
-gh release download v0.2.0-rc3 --repo aoci-spec/aoci-code
+gh release download v0.2.0-rc7 --repo aoci-spec/aoci-code
 ```
 
 如需匿名下载，请在浏览器中打开
-[v0.2.0-rc3 Release 页面](https://github.com/aoci-spec/aoci-code/releases/tag/v0.2.0-rc3)，
+[v0.2.0-rc7 Release 页面](https://github.com/aoci-spec/aoci-code/releases/tag/v0.2.0-rc7)，
 并下载所需 archive 与验证资产。
 
 克隆 canonical 仓库、构建二进制，并保持构建结果的路径稳定：
@@ -231,6 +231,8 @@ $Aoci = (Resolve-Path "C:\path\to\aoci-code\build\aoci.exe").Path
 Agent 会用 `aoci ui --detach --json` 在后台启动面板并把链接交给你；面板是什么、还有哪些命令，见“AOCI 面板”一节。
 
 宿主应读取项目内的 AOCI Rules 和实时 Guide，调查源码、测试、配置及相关证据，然后为 `index` 角色的受管对象创作 FRAS 候选。普通用户无需手工编排 Plan、Stage、Check、Diff、CAS 或 Apply。
+
+最后一个批次返回 `terminal_proof.aligned=true` 就是首建完成。此时 `cognition_receipt` 里的 `cognition_state=uncertain` 只表示本会话还没读过完整索引，不是出错。若要在同一会话接着开发（尤其有子代理参与首建），再调用一次完整 `aoci_overview`；若随后新开会话，新会话会在开工时自行加载。
 
 首次建立完成后，用户可以像平常一样直接提出开发需求，例如：
 
@@ -311,7 +313,7 @@ aoci.database.txt           Database：可选的表级认知；默认不存在
 
 新项目初始化时会创建 Volume Root、Meta 和一个空的 Code Volume；Database 默认不存在。AOCI-CODE 不会自动生成仓库业务语义或 Database 语义。
 
-`aoci init --agent <name>` 还会写入宿主集成配置（`.mcp.json`、`.claude/settings.json`、`.codex/config.toml` 或 `opencode.json`），其中的命令与仓库路径是本机绑定的绝对路径。请把这些文件加入仓库的 `.gitignore` 且不要提交：提交后的副本在任何其他机器上都会失效，而安装器按条目是否存在做幂等判断，在那台机器上重跑 `init` 会静默保留坏路径。
+`aoci init --agent <name>` 还会写入宿主集成配置（`.mcp.json`、加 `--hooks` 时写入的 `.claude/settings.json`、`.codex/config.toml` 或 `opencode.json`），其中的命令与仓库路径是本机绑定的绝对路径。请把这些文件加入仓库的 `.gitignore` 且不要提交：提交后的副本在任何其他机器上都会失效，而安装器按条目是否存在做幂等判断，在那台机器上重跑 `init` 会静默保留坏路径。
 
 
 ## 🔄 一次完整开发任务如何运行
@@ -546,20 +548,22 @@ Code Volume、Database Volume 和 Scope 可以共同演进，但它们共享同�
 
 ## 🔌 宿主集成
 
-`aoci init` 始终写入托管的 AI Agent 规则，但宿主接入行为不同：Codex 写入项目级 MCP 配置，并可通过 `--hooks` 选择安装上下文压缩prompt与 `SessionStart(compact)`，但仍不安装文件编辑Hook；Claude Code 可以安装 `PreToolUse` Hook；OpenCode V1 使用严格的项目级 `opencode.json`；Cursor 只返回参考配置片段，不写入项目配置。配置完成后，先检查当前宿主会话是否已显示 AOCI 工具；仅在尚未加载新 server 时刷新或重新打开项目会话。新会话通常先读取一次 Rules 与 Whole-Index；只要认知身份仍有效且没有发生已知Host上下文压缩，后续任务会复用当前认知，不会机械地重复注入整个索引。
+`aoci init` 始终写入托管的 AI Agent 规则，但宿主接入行为不同：Codex 写入项目级 MCP 配置，并可通过 `--hooks` 选择安装上下文压缩prompt与 `SessionStart(compact)`，但仍不安装文件编辑Hook；Claude Code 首建与日常使用只需 `init --agent claude`（项目级 MCP），不需要 `--hooks`；只有想在改文件前自动收到条目提醒或启用 Stale 守卫时才加 `--hooks` 安装 `PreToolUse` Hook；OpenCode V1 使用严格的项目级 `opencode.json`；Cursor 只返回参考配置片段，不写入项目配置。配置完成后，先检查当前宿主会话是否已显示 AOCI 工具；仅在尚未加载新 server 时刷新或重新打开项目会话。新会话通常先读取一次 Rules 与 Whole-Index；只要认知身份仍有效且没有发生已知Host上下文压缩，后续任务会复用当前认知，不会机械地重复注入整个索引。
 
 | 宿主 | 当前接入方式 | 边界 |
 | --- | --- | --- |
 | **Codex** | 项目级 stdio MCP；可选 `--hooks` 压缩prompt与 `SessionStart(compact)` | 必须通过Codex `/hooks` 审查并信任；不安装文件编辑Hook |
-| **Claude Code** | 项目级 MCP；可选 `PreToolUse` 薄守卫 | Hook 只负责写前提示或 Stale 守卫，不是 AI Agent runtime |
+| **Claude Code** | 项目级 MCP（`init --agent claude`）；可选 `--hooks` `PreToolUse` 薄守卫 | 首建与日常使用不需要 `--hooks`；仅想在改文件前自动收到条目提醒或启用 Stale 守卫时才加 `--hooks`（此时写入 `.claude/settings.json`），不是 AI Agent runtime |
 | **OpenCode V1** | 通过 `--agent opencode` 写入严格的项目根 `opencode.json` | 工具已加载可直接继续；否则刷新或重新打开项目会话 |
 | **Cursor** | 返回 MCP 参考配置片段 | 不写入项目配置，仍需按宿主手工完成接入 |
 | **Qoder** | `--agent qoder` 写入 Qoder CLI 读取的项目级 `.mcp.json`（已用 `qoder mcp list` 验证）；IDE 把同一段粘到 设置 > MCP | 没有 hook 接入面，`--hooks` 会提示被忽略 |
+| **Pi** | `--agent pi` 写入 Pi 在项目被信任后读取的项目级 `.pi/mcp.json`（已用 `pi mcp list` 验证） | 不安装扩展或钩子，`--hooks` 会提示被忽略 |
 | **其他 MCP Host** | 连接标准 stdio Server | 需要手工配置并完成宿主专项验证 |
 
 ```bash
 aoci --repo /absolute/path/to/repository init --agent codex
 aoci --repo /absolute/path/to/repository init --agent codex --hooks
+aoci --repo /absolute/path/to/repository init --agent claude
 aoci --repo /absolute/path/to/repository init --agent claude --hooks
 aoci --repo /absolute/path/to/repository init --agent opencode
 aoci --repo /absolute/path/to/repository init --agent cursor
@@ -615,7 +619,7 @@ Codex `--hooks` 把压缩handoff限制为receipt身份、未完成write或Recove
 | `aoci index agent guide` | 进入确定性的宿主智能体工作流 |
 | `aoci capabilities` | 查看当前二进制提供的能力 |
 | `aoci doctor` | 诊断仓库和宿主集成 |
-| `aoci database` | 显式配置并验证 PostgreSQL/MySQL/openGauss Schema Evidence |
+| `aoci database` | 显式配置并验证 PostgreSQL/MySQL/openGauss/SQLite Schema Evidence |
 | `aoci database source access` | 只读检查数据库凭据引用是否已由外部环境提供，不返回凭据值 |
 | `aoci database cognition bootstrap` | 为已对齐的 Code-only Volumes 项目添加 Database Cognition |
 | `aoci cognition plan` | 只读预览 Bootstrap 或 Legacy-to-Volumes 迁移计划 |
@@ -660,7 +664,7 @@ aoci --repo . cognition system relations
 aoci --repo . mcp
 ```
 
-Plan、Stage、Check、Diff、Apply、Curation、Scope Change、Bootstrap、Migration 和恢复命令仍然存在。普通用户应遵循运行中二进制返回的 Guide，而不是把内部状态机复制到脚本中。
+Legacy 的 `index agent` plan、stage、check、diff、apply 与 curation 命令已在 0.2.0 退役；cognition plan、Bootstrap、Migration、onboarding、Scope Change 和恢复命令仍然存在。普通用户应遵循运行中二进制返回的 Guide，而不是把内部状态机复制到脚本中。
 
 ### 🔒 关于“只读”命令
 
@@ -712,7 +716,7 @@ AOCI-CODE 可以将数据库结构纳入同一套认知和演进治理，但访�
 
 ```text
 显式 database 命令
-  → 只读 PostgreSQL/MySQL/openGauss 系统目录
+  → 只读 PostgreSQL/MySQL/openGauss 系统目录，或以只读方式打开的 SQLite 文件
   → Canonical Schema Evidence
   → 人工接受 Evidence Hash
   → 宿主模型根据完整证据创作表级 FRAS
@@ -754,7 +758,7 @@ aoci --repo . database source add \
 aoci --repo . database source access --source primary --json
 ```
 
-该命令不连接数据库，不返回凭据值，也不会要求普通用户在对话中粘贴 DSN。数据库或基础设施管理员应在 AOCI 进程外部提供对应环境变量，并授予只读、最小权限的系统目录访问能力。Source 配置只保存凭据**引用名称**，不保存 Secret。
+该命令不连接数据库，不返回凭据值，也不会要求普通用户在对话中粘贴 DSN。它只在进程内检查该环境变量是否已设置且非空，不校验连接串格式，因此 `status=ready` 不代表格式正确（格式与连通性要到显式运行 `source inspect`、`snapshot` 或 `verify` 时由驱动验证）。数据库或基础设施管理员应在 AOCI 进程外部提供对应环境变量，并授予只读、最小权限的系统目录访问能力。Source 配置只保存凭据**引用名称**，不保存 Secret。各服务端引擎（PostgreSQL、MySQL、openGauss）实际接受的连接串格式见[连接串格式](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/database-evidence.md#connection-string-formats)。
 
 当前版本只提供 Environment Credential Provider。Vault、Kubernetes Secret、AWS/GCP/Azure 等 Cloud Secret Manager 可以在后续版本通过同一 Provider 边界接入，但它们不是当前能力，也不应在 README 中暗示已经可用。
 
@@ -823,7 +827,7 @@ aoci --repo . cognition system evolution \
 | **Drift Detection** | 区分 Missing、Orphan、Stale、Unbaselined、换行变化、策展差异,以及被挡在授权之外的源文件(空、二进制、超限) |
 | **Governed Updates** | 候选经源码绑定、Plan、校验、Review、CAS、原子写入、Baseline 与恢复流程进入正式资产 |
 | **Delivery Attestation** | 通过 Chunk、Cursor、Receipt 与 Challenge 证明 Whole-Index 确已完整交付 |
-| **Database Cognition** | 根据显式接受的 PostgreSQL/MySQL/openGauss Schema Evidence 形成并治理表级认知 |
+| **Database Cognition** | 根据显式接受的 PostgreSQL/MySQL/openGauss/SQLite Schema Evidence 形成并治理表级认知 |
 | **System Intelligence Projection** | 从权威 Cognition 及其绑定派生 Lineage、窄 Relations、Database-to-Code Impact、Snapshot 与 Evolution，不复制权威状态；Impact 仅沿模型明确创作的 R 关系遍历 |
 
 ## 🔗 与其他代码理解方法的关系
@@ -852,7 +856,7 @@ AOCI-CODE 与现有工具互补，不替代它们。
 | **正式认知** | UTF-8 明文 Cognition Volumes，可由 Git diff 和版本管理 |
 | **机器状态** | JSON/JSONL、SHA-256、Baseline、Manifest、Receipt、Ledger 与 Recovery |
 | **写入安全** | 跨进程锁、CAS、同目录临时文件、平台原子替换和失败关闭 |
-| **数据库** | 核心运行不依赖业务数据库；可选 PostgreSQL/MySQL/openGauss Schema Evidence 使用纯 Go 驱动 |
+| **数据库** | 核心运行不依赖业务数据库；可选 PostgreSQL/MySQL/openGauss/SQLite Schema Evidence 使用纯 Go 驱动 |
 | **系统认知** | 从权威资产即时派生的 Lineage、Relations、Impact、Snapshot 与 Evolution 投影 |
 | **运行方式** | Agent-native、Deterministic-only |
 
@@ -909,29 +913,29 @@ aoci --repo . index agent guide --agent codex --json
 
 | 主题 | 文档 |
 | --- | --- |
-| 第一次使用 | [Getting Started](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/getting-started.md) |
-| 安装、升级与回滚 | [Install](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/install.md) · [Upgrade](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/upgrading.md) · [Rollback](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/rollback.md) · [Uninstall](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/uninstall.md) |
-| AI Agent 与宿主 | [Agent Integrations](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/agent-integrations.md) · [Windows Host Agent](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/windows-host-agent.md) |
-| Whole-Index 与刷新 | [Overview Delivery](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/overview-delivery.md) · [Cognition Refresh](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/cognition-refresh.md) |
-| Cognition Volumes | [Volumes](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/cognition-volumes.md) · [Volumes Contract](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/spec/public/aoci-cognition-volumes-v1.txt) |
-| System Cognition | [System Cognition Runtime Contract](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/spec/public/aoci-system-cognition-runtime-v1.txt) |
-| Managed Scope | [Managed Scope and Budget](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/managed-scope-and-budget.md) · [Safe Inventory](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/safe-inventory-and-scope-refresh.md) |
-| Database | [Database Evidence](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/database-evidence.md) · [Database Cognition Authoring](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/database-cognition-authoring.md) |
-| 生命周期 | [Getting Started](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/getting-started.md) · [Upgrade](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/upgrading.md) · [Cognition Refresh](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/cognition-refresh.md) |
-| 格式与协议 | [Index Format](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/spec/public/aoci-index-format-v1.txt) · [Cognition Volumes Spec](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/spec/public/aoci-cognition-volumes-v1.txt) · [Object FRAS v2](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/spec/public/aoci-object-fras-v2.txt) |
-| 研究与发布 | [Supply Chain](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/docs/supply-chain.md) |
+| 第一次使用 | [Getting Started](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/getting-started.md) |
+| 安装、升级与回滚 | [Install](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/install.md) · [Upgrade](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/upgrading.md) · [Rollback](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/rollback.md) · [Uninstall](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/uninstall.md) |
+| AI Agent 与宿主 | [Agent Integrations](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/agent-integrations.md) · [Windows Host Agent](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/windows-host-agent.md) |
+| Whole-Index 与刷新 | [Overview Delivery](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/overview-delivery.md) · [Cognition Refresh](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/cognition-refresh.md) |
+| Cognition Volumes | [Volumes](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/cognition-volumes.md) · [Volumes Contract](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/spec/public/aoci-cognition-volumes-v1.txt) |
+| System Cognition | [System Cognition Runtime Contract](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/spec/public/aoci-system-cognition-runtime-v1.txt) |
+| Managed Scope | [Managed Scope and Budget](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/managed-scope-and-budget.md) · [Safe Inventory](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/safe-inventory-and-scope-refresh.md) |
+| Database | [Database Evidence](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/database-evidence.md) · [Database Cognition Authoring](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/database-cognition-authoring.md) |
+| 生命周期 | [Getting Started](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/getting-started.md) · [Upgrade](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/upgrading.md) · [Cognition Refresh](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/cognition-refresh.md) |
+| 格式与协议 | [Index Format](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/spec/public/aoci-index-format-v1.txt) · [Cognition Volumes Spec](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/spec/public/aoci-cognition-volumes-v1.txt) · [Object FRAS v2](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/spec/public/aoci-object-fras-v2.txt) |
+| 研究与发布 | [Supply Chain](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/docs/supply-chain.md) |
 
-> 上述文档和公开合同链接固定到 `v0.2.0-rc3`，因此即使从不包含 `docs/` 和
+> 上述文档和公开合同链接固定到 `v0.2.0-rc7`，因此即使从不包含 `docs/` 和
 > `spec/public/` 的 Release archive 中阅读本 README，链接仍然有效。
 
 ## 🧪 黑盒验证套件
 
-仓库在 [`scripts/blackbox/`](https://github.com/aoci-spec/aoci-code/blob/main/scripts/blackbox/README.md) 内置四套独立黑盒套件，
+仓库在 [`scripts/blackbox/`](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/scripts/blackbox/README.md) 内置四套独立黑盒套件，
 全部站在进程外、只通过公开 stdio MCP 协议与 CLI 检验构建出的 `aoci` 二进制：
 
 - **协议一致性** —— 62 项只读检查，覆盖 MCP 线协议表面，locale 相关语句另在
   `zh-CN` 下复核一遍；
-- **故障注入场景** —— 107 个场景，在一次性夹具仓库上检验游标篡改、崩溃恢复、
+- **故障注入场景** —— 110 个场景，在一次性夹具仓库上检验游标篡改、崩溃恢复、
   并发写入者与写前 hook 的安全性；
 - **冻结真实项目生命周期** —— 三个随仓库冻结的夹具项目：`repo-a`（TypeScript）
   与 `repo-b`（Python + MySQL）走完从 `init` 到漂移重对齐的完整生命周期，
@@ -950,7 +954,7 @@ OpenCode 与你自己的模型订阅），因此克隆仓库即可验证自己�
 fork；`AOCI_BIN` 也可以把一致性与场景套件指向任何声称实现了 `spec/public/`
 公开合同的其他二进制。这些套件随仓库克隆分发，二进制 Release archive 不包含
 它们。命令与结果解读见
-[`scripts/blackbox/README.md`](https://github.com/aoci-spec/aoci-code/blob/main/scripts/blackbox/README.md)。
+[`scripts/blackbox/README.md`](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/scripts/blackbox/README.md)。
 
 ## ⚖️ 研究、知识产权与许可证
 
@@ -961,17 +965,17 @@ AOCI-CODE 的研究论文和 Artifact 可以公开描述已发布的方法、实
 <details>
 <summary>贡献、安全与许可证</summary>
 
-外部贡献者可以按照 [CONTRIBUTING.md](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/CONTRIBUTING.md) 提交聚焦的改进。贡献者必须有权提交相关工作；被接受的贡献受仓库许可证和已发布的 inbound terms 约束，维护者也可能在合并前要求补充贡献者文件。
+外部贡献者可以按照 [CONTRIBUTING.md](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/CONTRIBUTING.md) 提交聚焦的改进。贡献者必须有权提交相关工作；被接受的贡献受仓库许可证和已发布的 inbound terms 约束，维护者也可能在合并前要求补充贡献者文件。
 
-请勿在公开 Issue 中披露疑似漏洞。请遵循 [SECURITY.md](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc3/SECURITY.md)；受监控的私密报告渠道和明确响应责任仍是公开 Release 的必要条件。
+请勿在公开 Issue 中披露疑似漏洞。请遵循 [SECURITY.md](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/SECURITY.md)；受监控的私密报告渠道和明确响应责任仍是公开 Release 的必要条件。
 
-AOCI-CODE v0.2.0-rc3 是采用 FSL-1.1-MIT 的 Fair Source/source-available 软件。适用条款见 [LICENSE](LICENSE)。
+AOCI-CODE v0.2.0-rc7 是采用 FSL-1.1-MIT 的 Fair Source/source-available 软件。适用条款见 [LICENSE](LICENSE)。
 
 </details>
 
 ## 💬 交流群
 
-用微信或企业微信扫码，先添加 AOCI 小助手（企业微信），小助手会拉您进讨论群，和维护者及其他用户直接交流。问题反馈和功能建议请尽量提 [GitHub Issue](https://github.com/aoci-spec/aoci-code/issues)，方便大家检索；疑似安全漏洞请按 [SECURITY.md](https://github.com/aoci-spec/aoci-code/blob/main/SECURITY.md) 私下报告，不要发在群里。
+用微信或企业微信扫码，先添加 AOCI 小助手（企业微信），小助手会拉您进讨论群，和维护者及其他用户直接交流。问题反馈和功能建议请尽量提 [GitHub Issue](https://github.com/aoci-spec/aoci-code/issues)，方便大家检索；疑似安全漏洞请按 [SECURITY.md](https://github.com/aoci-spec/aoci-code/blob/v0.2.0-rc7/SECURITY.md) 私下报告，不要发在群里。
 
 <img src="https://raw.githubusercontent.com/aoci-spec/aoci-code/main/assets/wecom-group-qr.png" alt="AOCI 小助手企业微信二维码" width="240">
 
