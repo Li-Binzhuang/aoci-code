@@ -227,7 +227,15 @@ func EnsureRuntimeBoundary(root, relativePath string, data []byte) error {
 }
 
 func EnsureSafeDirectory(root, relative string) error {
-	current := root
+	// The .aoci runtime tree lives at the asset root when the repository keeps
+	// its formal assets outside the source tree; the staged and captured paths
+	// this directory serves resolve there, so create it in the same tree or a
+	// staging post will find no parent at its own resolved location.
+	parent := root
+	if slash := filepath.ToSlash(relative); slash == ".aoci" || strings.HasPrefix(slash, ".aoci/") {
+		parent = assetroot.Root(root)
+	}
+	current := parent
 	for _, component := range strings.Split(filepath.ToSlash(relative), "/") {
 		if component == "" || component == "." || component == ".." {
 			return fmt.Errorf("runtime_path_invalid")
