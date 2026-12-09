@@ -9,7 +9,7 @@ AOCI 在仓库根维护一个**模型撰写、机器校验**的认知索引（`a
 
 与 CodeGraph 分工：CodeGraph 给结构事实，AOCI 给语义判断。两者不重复。
 
-本地构建：`~/Documents/deepseek-harness/default-workspace/aoci-code`（分支 `feat/local-maintenance`），`make build` 产出 `build/aoci`，安装到 `~/.local/bin/aoci`。skill 源文件在仓库 `contrib/aoci-skill/SKILL.md`，`~/.dsh/skills/aoci/SKILL.md` 是它的符号链接。
+本地构建：`~/Documents/deepseek-harness/default-workspace/aoci-code`（分支 `feat/local-maintenance`），`make build` 产出 `build/aoci`，安装到 `~/.local/bin/aoci`。skill 源文件在仓库 `contrib/aoci-skill/SKILL.md`；部署副本是 `~/.agents/skills/aoci/SKILL.md`（实体文件拷贝，非软链——2026-12-09 本地 skill 统一收敛到 `~/.agents/skills`，原 `~/.dsh/skills/aoci` 副本已删除）。改完源文件需手动同步部署副本。
 
 ## 两种布局
 
@@ -49,6 +49,8 @@ aoci index root list
 - `aoci init` 会追加 `<!-- aoci:begin -->…<!-- aoci:end -->` 指令块（仅仓库内布局），写前留 `.backup`。
 
 ## MCP 工具
+
+Codex 通过 AOCI mux 连到已有索引。调用时带上当前仓库的 `repo` 参数，仓库名和路由见 `aoci-mux` 技能。
 
 | 工具 | 用途 |
 |---|---|
