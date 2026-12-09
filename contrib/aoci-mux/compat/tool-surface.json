@@ -95,6 +95,7 @@
       "observe_review": "object",
       "path": "string",
       "removals": "any",
+      "root_overview": "object",
       "source_sha256": "string"
     }
   }

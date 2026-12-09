@@ -13,7 +13,7 @@
  */
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -25,21 +25,66 @@ const aociBin = process.env.AOCI_BIN || join(homedir(), '.local/bin/aoci')
 /** 期望的工具数：上游 CONTRIBUTING 把「九个 MCP 工具名」定义为公共兼容面。 */
 const EXPECTED_TOOL_COUNT = 9
 
+/**
+ * 机器级索引根映射（~/.config/aoci/index-roots.json 或 $AOCI_INDEX_ROOTS_FILE）。
+ * 外部索引布局下源仓库树里没有 .aoci/ 与 aoci.txt，资产在映射指向的目录里。
+ * 与 src/index.js 的 loadIndexRoots 同一份语义：发现规则必须一致。
+ */
+function loadIndexRoots() {
+  const explicit = process.env.AOCI_INDEX_ROOTS_FILE
+  const path = explicit ? resolve(explicit) : join(homedir(), '.config', 'aoci', 'index-roots.json')
+  if (!existsSync(path)) return {}
+  try {
+    const raw = JSON.parse(readFileSync(path, 'utf8'))
+    return raw && typeof raw.projects === 'object' && raw.projects ? raw.projects : {}
+  } catch {
+    return {}
+  }
+}
+
+/** 一个目录是不是 AOCI 仓库：有 .aoci/ 或 aoci.txt。 */
+function hasLocalAssets(dir) {
+  return existsSync(join(dir, '.aoci')) || existsSync(join(dir, 'aoci.txt'))
+}
+
+/** 源仓库在外部索引布局下的资产目录；没有映射时返回 null。 */
+function assetRootOf(repo) {
+  const roots = loadIndexRoots()
+  const direct = roots[repo] || roots[resolve(repo)]
+  if (direct) return resolve(direct)
+  for (const [source, mapped] of Object.entries(roots)) {
+    try {
+      if (realpathSync(resolve(source)) === realpathSync(resolve(repo))) return resolve(mapped)
+    } catch {}
+  }
+  return null
+}
+
+/** 能不能测：资产在源仓库里，或在映射指向的外部索引目录里。 */
+function isTestableRepo(dir) {
+  if (hasLocalAssets(dir)) return true
+  const root = assetRootOf(dir)
+  return Boolean(root && hasLocalAssets(root))
+}
+
 function firstRepoFromConfig() {
   const configPath = process.env.AOCI_MUX_CONFIG || join(homedir(), '.aoci-mux.json')
   if (!existsSync(configPath)) return null
   try {
     const cfg = JSON.parse(readFileSync(configPath, 'utf8'))
+    const candidates = []
     for (const entry of cfg.repos || []) {
       const p = typeof entry === 'string' ? entry : entry?.path
-      if (p && existsSync(p)) return resolve(p)
+      if (p && existsSync(p)) candidates.push(resolve(p))
     }
     for (const root of cfg.discover || []) {
       for (const name of ['csv-splitter', 'AppHelloRentUserZoneService', 'AppHelloRentMarketingService']) {
         const p = join(root, name)
-        if (existsSync(join(p, '.aoci'))) return p
+        if (existsSync(p)) candidates.push(p)
       }
     }
+    // 外部索引布局的仓库在源树里没有资产，但映射目录里有：照样能测。
+    return candidates.find(isTestableRepo) || candidates[0] || null
   } catch {}
   return null
 }
@@ -109,8 +154,12 @@ if (!repo) {
   console.error('✗ 找不到仓库：传一个路径，或在 ~/.aoci-mux.json 里配 repos/discover')
   process.exit(2)
 }
-if (!existsSync(join(repo, '.aoci')) && !existsSync(join(repo, 'aoci.txt'))) {
-  console.error(`✗ ${repo} 不是 AOCI 仓库（没有 .aoci/ 或 aoci.txt）`)
+if (!isTestableRepo(repo)) {
+  const root = assetRootOf(repo)
+  console.error(
+    `✗ ${repo} 不是 AOCI 仓库（没有 .aoci/ 或 aoci.txt` +
+      (root ? `，映射的外部索引目录 ${root} 里也没有）` : '）'),
+  )
   process.exit(2)
 }
 
