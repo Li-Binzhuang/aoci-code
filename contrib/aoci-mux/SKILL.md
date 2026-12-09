@@ -29,16 +29,16 @@ AOCI 的 MCP server 是**一个进程绑一个仓库**的（仓库在 `--repo` �
 
 `repo` 的合法值就是下面配置里解析出来的仓库名（basename）；只有一个仓库时可以省略。
 
-**当前本机仓库**（`~/.aoci-mux.json` 的 `discover` 扫 `~/IdeaProjects` 得到）：
+**当前本机仓库**（`~/.aoci-mux.json` 的显式 `repos` 三个都写了，`discover` 再兜底扫 `~/IdeaProjects`）：
 
-| repo | 路径 |
-|---|---|
-| `AppHelloRentMarketingService` | `~/IdeaProjects/AppHelloRentMarketingService` |
-| `AppHelloRentUserZoneService` | `~/IdeaProjects/AppHelloRentUserZoneService` |
-| `csv-splitter` | `~/IdeaProjects/csv-splitter` |
+| repo | 源仓库 | 认知资产位置 |
+|---|---|---|
+| `AppHelloRentMarketingService` | `~/IdeaProjects/AppHelloRentMarketingService` | 外部：`~/IdeaProjects/aoci-indices/AppHelloRentMarketingService` |
+| `AppHelloRentUserZoneService` | `~/IdeaProjects/AppHelloRentUserZoneService` | 外部：`~/IdeaProjects/aoci-indices/AppHelloRentUserZoneService` |
+| `csv-splitter` | `~/IdeaProjects/csv-splitter` | 仓库内（默认布局） |
 
 不确定名字时：工具报错会列出全部合法值（`未知仓库 "x"。可用：…`），
-或跑 `node ~/Documents/deepseek-harness/default-workspace/aoci-mux/src/index.js --list`。
+或跑 `node ~/Documents/deepseek-harness/default-workspace/aoci-code/contrib/aoci-mux/src/index.js --list`。
 
 ## 配置 `~/.aoci-mux.json`
 
@@ -60,7 +60,7 @@ AOCI 的 MCP server 是**一个进程绑一个仓库**的（仓库在 `--repo` �
 ## 排障
 
 ```bash
-S=~/Documents/deepseek-harness/default-workspace/aoci-mux/src/index.js
+S=~/Documents/deepseek-harness/default-workspace/aoci-code/contrib/aoci-mux/src/index.js
 node $S --list        # 解析到哪些仓库、暴露哪些工具（不进入 server 模式）
 node $S --selftest    # 逐仓库连一次、列一次工具，验证 aoci 可执行与权限
 node test/selftest.mjs csv-splitter   # 端到端：真调一次 aoci_rules
@@ -77,3 +77,11 @@ node test/selftest.mjs csv-splitter   # 端到端：真调一次 aoci_rules
 - **`serverName` 故意叫 `aoci`**：这样工具名保持 `mcp__aoci__aoci_rules`，历史会话/记忆里引用的名字不用改。
 - 仓库路径必须存在且是目录，否则启动时跳过并在 stderr 打 `跳过不存在的路径`。
 - 一个仓库都没有会在启动时直接退出（exit 2），不会退化成空工具表。
+- **索引搬到外部布局后，`discover` 就再也看不到那个仓库了**：`discover` 只认仓库根下的
+  `.aoci/` 或 `aoci.txt`，而外部布局把这些资产搬到了索引仓库，源仓库里一个都不剩
+  （`aoci-mux` 不知道 `~/.config/aoci/index-roots.json`）。所以走外部布局的仓库
+  **必须显式写进 `repos`**，否则它会从工具表里静默消失。
+- 迁移配方：`aoci index root set <索引目录> --repo <源仓库>` **只写映射、建空目录，不搬文件**；
+  搬文件要自己 `mv aoci.txt aoci.meta.txt aoci.code.txt .aoci <索引目录>/`，
+  然后 `aoci status --repo <源仓库>` / `aoci verify --repo <源仓库>` 确认 Entry 未丢，
+  最后把源仓库里已暂存的 AOCI 资产 `git restore --staged` 掉。
