@@ -1756,17 +1756,23 @@ def suite_governance_database_before_code(rep, work):
                 sibling_text, err = text_of(session.call("aoci_maintain", {"batch_id": sibling["batch_id"]}))
                 assert not err and jload(sibling_text).get("status") == "repair_required", sibling_text[:350]
                 applied = update_code(jload(sibling_text))
+            proof = applied.get("terminal_proof") or {}
+            if proof.get("governance_result") == "evidence_required":
+                break
             code, _, err = maintain(session)
             assert not err, code
-            if code.get("next_action") == "bootstrap_database_cognition":
-                break
         else:
             raise AssertionError("Code authoring did not reach Database bootstrap")
         assert tested_sibling, "fixture needs a parallel wave with partial Code authoring"
         proof = applied.get("terminal_proof") or {}
-        assert proof.get("guide_next_action") == "bootstrap_database_cognition" and not proof.get("aligned"), proof
-        assert any("database cognition bootstrap" in cmd for cmd in code.get("next_commands", [])), code.get("next_commands")
-        next_step("bootstrap_database_cognition")
+        assert (proof.get("governance_result") == "evidence_required"
+                and proof.get("guide_next_action") == maintain_action
+                and not proof.get("aligned") and not proof.get("check_passed")
+                and not proof.get("guide_complete")), proof
+        assert not any("database cognition bootstrap" in cmd for cmd in applied.get("next_commands", [])), applied.get("next_commands")
+        _, ready_guide = command("index", "agent", "guide", "--agent", "codex")
+        assert not (ready_guide.get("commands") or {}).get("database_bootstrap"), ready_guide.get("commands")
+        next_step(maintain_action)
 
         # A newly changed Observe file must be reviewed before Bootstrap.
         with open(os.path.join(fx, "package-lock.json"), "a", encoding="utf-8") as observed:
@@ -1777,15 +1783,19 @@ def suite_governance_database_before_code(rep, work):
         rc, stopped = command("database", "cognition", "bootstrap", expect_ok=False)
         assert rc != 0 and (stopped.get("details") or {}).get("safe_next_action") == maintain_action, stopped
         command("scope", "acknowledge", "--reviewed-by", "sqlite-lifecycle-fixture")
-        next_step("bootstrap_database_cognition")
+        next_step(maintain_action)
 
-        command("database", "cognition", "bootstrap")
+        # In auto mode, once Code is aligned and Observe review is complete,
+        # no-argument Maintain runs Database Cognition Bootstrap automatically
+        # and returns the first Database authoring batch directly.
+        database, _, err = maintain(session)
+        boot = database.get("database_bootstrap") or {}
+        assert not err and database.get("status") == "repair_required" and boot.get("database_ready") is True and boot.get("status") == "applied", (database.get("status"), boot)
         rc, present = command("database", "cognition", "bootstrap", expect_ok=False)
         assert rc != 0 and (present.get("details") or {}).get("cause_code") == "database_bootstrap_not_required", present
-        database, _, err = maintain(session)
         database_batch = database.get("database_plan") or {}
         tables = database.get("candidates") or []
-        assert not err and len(tables) == 1 and tables[0].get("domain") == "database", tables
+        assert len(tables) == 1 and tables[0].get("domain") == "database", tables
         _, db_status = command("database", "cognition", "status")
         assert db_status.get("blocking_source_count") == 0 and any(
             s.get("source_id") == "backup" and s.get("state") == "source_disabled" for s in db_status.get("sources", [])), db_status

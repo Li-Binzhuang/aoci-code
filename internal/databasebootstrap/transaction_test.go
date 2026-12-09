@@ -428,3 +428,113 @@ func mustRead(t *testing.T, path string) []byte {
 	}
 	return data
 }
+
+// A concurrent caller that won the index lock lands Bootstrap first: the
+// loser's locked replay mismatches before staging, and AutoBootstrap reports
+// nothing to do instead of a stopped diagnostic. A replay mismatch with no
+// landed Volume still fails.
+func TestAutoBootstrapTreatsConcurrentLandingAsNothingToDo(t *testing.T) {
+	root := codeOnlyFixture(t)
+	cfg, err := config.LoadReadOnly(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := landedByConcurrentCaller(root, cfg, nil, errors.New(errPreviewReplayMismatch)); err == nil ||
+		err.Error() != errPreviewReplayMismatch {
+		t.Fatalf("replay mismatch without a landed Volume must still fail: %v", err)
+	}
+	winner, err := Prepare(root, time.Unix(1_700_000_000, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	loser, err := Prepare(root, time.Unix(1_700_000_100, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Apply(root, winner); err != nil {
+		t.Fatal(err)
+	}
+	_, applyErr := Apply(root, loser)
+	if applyErr == nil || applyErr.Error() != errPreviewReplayMismatch {
+		t.Fatalf("the loser's locked replay must mismatch before staging: %v", applyErr)
+	}
+	if result, deferred, err := landedByConcurrentCaller(root, cfg, nil, applyErr); result != nil || deferred != nil || err != nil {
+		t.Fatalf("concurrent landing must read as nothing to do: result=%#v deferred=%#v err=%v", result, deferred, err)
+	}
+	if result, deferred, err := AutoBootstrap(root, time.Unix(1_700_000_200, 0)); result != nil || deferred != nil || err != nil {
+		t.Fatalf("AutoBootstrap with a landed Volume must be nothing to do: result=%#v deferred=%#v err=%v", result, deferred, err)
+	}
+	if _, _, err := landedByConcurrentCaller(root, cfg, nil, errors.New("database_bootstrap_other")); err == nil {
+		t.Fatal("failures other than the replay mismatch must pass through")
+	}
+}
+
+func TestApplyRefusesReceiptlessRollbackSwapBeforeSavingReceipt(t *testing.T) {
+	for _, rel := range []string{"aoci.txt", ".aoci/baseline.json"} {
+		t.Run(rel, func(t *testing.T) {
+			root := codeOnlyFixture(t)
+			preview, err := Prepare(root, time.Unix(1_700_000_000, 0))
+			if err != nil {
+				t.Fatal(err)
+			}
+			txID := preview.PreviewDigest[:32]
+			target := filepath.Join(root, filepath.FromSlash(rel))
+			cur := mustRead(t, target)
+			planted := []byte("PLANTED third-party bytes for " + rel + "\n")
+			intent, err := json.Marshal(map[string]string{
+				"target":          filepath.Base(target),
+				"expected_sha256": cognitiontxn.SHA256([]byte("some other version\n")),
+				"new_sha256":      cognitiontxn.SHA256(cur),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(target+".aoci-cas.intent", intent, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(target+".aoci-cas.swap", planted, 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			assertProtected := func(step string) {
+				t.Helper()
+				got := mustRead(t, target)
+				if string(got) != string(cur) {
+					t.Fatalf("%s modified %s (planted=%v)", step, rel, string(got) == string(planted))
+				}
+				for _, suffix := range []string{".aoci-cas.intent", ".aoci-cas.swap"} {
+					if _, err := os.Lstat(target + suffix); err != nil {
+						t.Fatalf("%s removed %s%s: %v", step, rel, suffix, err)
+					}
+				}
+				if entries, err := os.ReadDir(filepath.Join(root, ".aoci", "transactions")); err == nil {
+					for _, e := range entries {
+						if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") {
+							t.Fatalf("%s left pending transaction receipt %s", step, e.Name())
+						}
+					}
+				}
+			}
+
+			if _, err := Apply(root, preview); err == nil {
+				t.Fatalf("fresh apply must refuse planted rollback swap on %s", rel)
+			}
+			assertProtected("fresh apply")
+
+			if _, err := Apply(root, preview); err == nil {
+				t.Fatalf("second apply must refuse planted rollback swap on %s", rel)
+			}
+			assertProtected("apply again")
+
+			if _, err := Resume(root, txID); err == nil {
+				t.Fatalf("resume without receipt must fail on %s", rel)
+			}
+			assertProtected("resume")
+
+			if _, err := Rollback(root, txID); err == nil {
+				t.Fatalf("rollback without receipt must fail on %s", rel)
+			}
+			assertProtected("rollback")
+		})
+	}
+}
