@@ -227,6 +227,47 @@ func snapshotHashes(snapshot Snapshot) map[string]string {
 	return result
 }
 
+func TestCanonicalPostgreSQLGenerationExpressionLiteralLineEndings(t *testing.T) {
+	assertCanonicalGenerationExpressionKeepsLineEndings(t, EnginePostgreSQL)
+}
+
+// The openGauss collector reads generated columns through pg_get_expr too.
+func TestCanonicalOpenGaussGenerationExpressionLiteralLineEndings(t *testing.T) {
+	assertCanonicalGenerationExpressionKeepsLineEndings(t, EngineOpenGauss)
+}
+
+func assertCanonicalGenerationExpressionKeepsLineEndings(t *testing.T, engine Engine) {
+	t.Helper()
+	var lfDigest, lfColumns string
+	for _, newline := range []string{"\n", "\r\n", "\r\r\n"} {
+		input := fixtureTable("users")
+		input.Engine = engine
+		expr := "(email || 'first" + newline + "second'::text)"
+		input.Columns[2].Generated = "ALWAYS"
+		input.Columns[2].GenerationExpression = "  " + expr + "  "
+		table, data, digest, hashes, err := CanonicalTable(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := table.Columns[2].GenerationExpression; got != expr {
+			t.Errorf("generation expression = %q, want %q", got, expr)
+		}
+		if newline == "\n" {
+			lfDigest, lfColumns = digest, hashes.Columns
+		} else if digest == lfDigest || hashes.Columns == lfColumns {
+			t.Errorf("generation expression with %q shares an LF fingerprint", newline)
+		}
+		var reloaded TableEvidence
+		if err := decodeStrict(data, &reloaded); err != nil {
+			t.Fatal(err)
+		}
+		_, again, againDigest, againHashes, err := CanonicalTable(reloaded)
+		if err != nil || string(again) != string(data) || againDigest != digest || againHashes != hashes {
+			t.Errorf("reloading generation expression with %q changed Evidence: %v", newline, err)
+		}
+	}
+}
+
 func TestCanonicalPostgreSQLDefaultPreservesInternalBytes(t *testing.T) {
 	assertCanonicalDefaultPreservesInternalBytes(t, EnginePostgreSQL)
 }
@@ -269,5 +310,53 @@ func assertCanonicalDefaultPreservesInternalBytes(t *testing.T, engine Engine) {
 	crlf, crlfHashes := makeEvidence("  'one''two\r\nthree'::text  ")
 	if lf == crlf || lfHashes.Columns == crlfHashes.Columns {
 		t.Fatal("different defaults share an Evidence fingerprint")
+	}
+}
+
+func TestCanonicalIndexAndPartitionLiteralLineEndings(t *testing.T) {
+	predicate := func(table *TableEvidence, literal string) {
+		table.Indexes[0].Predicate = "email = " + literal
+	}
+	for _, tc := range []struct {
+		engine Engine
+		name   string
+		set    func(*TableEvidence, string)
+	}{
+		{EnginePostgreSQL, "predicate", predicate},
+		{EngineOpenGauss, "predicate", predicate},
+		{EnginePostgreSQL, "index expression", func(table *TableEvidence, literal string) {
+			table.Indexes[0].Elements[0] = IndexElement{Position: 1, Expression: stringPointer("email || " + literal)}
+		}},
+		{EnginePostgreSQL, "partition key", func(table *TableEvidence, literal string) {
+			table.Partition = &Partition{Partitioned: true, Method: "list", Expression: "LIST ((email || " + literal + "))"}
+		}},
+		{EnginePostgreSQL, "partition bound", func(table *TableEvidence, literal string) {
+			table.Partition = &Partition{ParentObject: "database://primary/public/parent", Bound: "FOR VALUES IN (" + literal + ")"}
+		}},
+	} {
+		t.Run(string(tc.engine)+"/"+tc.name, func(t *testing.T) {
+			seen := make(map[ComponentHashes]bool)
+			for _, literal := range []string{"'a\nb'", "'a\r\nb'", "'a\r\r\nb'"} {
+				table := fixtureTable("users")
+				table.Engine = tc.engine
+				tc.set(&table, literal)
+				_, data, digest, hashes, err := CanonicalTable(table)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if seen[hashes] {
+					t.Errorf("literal %q shares a component fingerprint with another line ending", literal)
+				}
+				seen[hashes] = true
+				var reloaded TableEvidence
+				if err := decodeStrict(data, &reloaded); err != nil {
+					t.Fatal(err)
+				}
+				_, again, againDigest, againHashes, err := CanonicalTable(reloaded)
+				if err != nil || string(again) != string(data) || againDigest != digest || againHashes != hashes {
+					t.Errorf("Evidence for %q changed on reload: %v", literal, err)
+				}
+			}
+		})
 	}
 }

@@ -101,12 +101,12 @@ func allStringsUTF8(value reflect.Value) bool {
 }
 
 func canonicalizeTable(table *TableEvidence) error {
-	normalizeDefault := normalizeCatalogText
+	normalizeDefault, normalizeExpression := normalizeCatalogText, normalizeCatalogText
 	switch table.Engine {
 	case EnginePostgreSQL, EngineOpenGauss:
-		// Both collectors use pg_get_expr. Newlines inside its output can
-		// be part of a SQL literal, so preserve the internal bytes.
+		// Catalog deparsers can emit literal newline bytes inside SQL strings.
 		normalizeDefault = strings.TrimSpace
+		normalizeExpression = strings.TrimSpace
 	case EngineSQLite:
 		normalizeDefault = normalizeSQLiteDefault
 	}
@@ -131,7 +131,9 @@ func canonicalizeTable(table *TableEvidence) error {
 		}
 		column.Identity = normalizeCatalogText(column.Identity)
 		column.Generated = normalizeCatalogText(column.Generated)
-		column.GenerationExpression = normalizeCatalogText(column.GenerationExpression)
+		// A generated column can embed literal newlines in its value; both
+		// PostgreSQL and openGauss read it through pg_get_expr.
+		column.GenerationExpression = normalizeExpression(column.GenerationExpression)
 	}
 	sort.Slice(table.Columns, func(i, j int) bool { return table.Columns[i].Ordinal < table.Columns[j].Ordinal })
 	seenOrdinals := map[int]struct{}{}
@@ -181,13 +183,7 @@ func canonicalizeTable(table *TableEvidence) error {
 	for index := range table.Checks {
 		check := &table.Checks[index]
 		check.Name = normalizeCatalogText(check.Name)
-		if table.Engine == EnginePostgreSQL || table.Engine == EngineOpenGauss {
-			// Both collectors use pg_get_constraintdef, which can emit literal
-			// newline bytes in CHECK.
-			check.Expression = strings.TrimSpace(check.Expression)
-		} else {
-			check.Expression = normalizeCatalogText(check.Expression)
-		}
+		check.Expression = normalizeExpression(check.Expression)
 		if check.Name == "" || check.Expression == "" {
 			return fmt.Errorf("check constraint is incomplete")
 		}
@@ -198,9 +194,15 @@ func canonicalizeTable(table *TableEvidence) error {
 	}
 	for index := range table.Indexes {
 		idx := &table.Indexes[index]
-		idx.Name = normalizeCatalogText(idx.Name)
+		// SQLite reports index identifiers with their original spelling.
+		if table.Engine != EngineSQLite {
+			idx.Name = normalizeCatalogText(idx.Name)
+		}
+		if idx.NullsNotDistinct && (table.Engine != EnginePostgreSQL || !idx.Unique) {
+			return fmt.Errorf("index %q has unsupported NULL uniqueness semantics", idx.Name)
+		}
 		idx.Method = strings.ToLower(normalizeCatalogText(idx.Method))
-		idx.Predicate = normalizeCatalogText(idx.Predicate)
+		idx.Predicate = normalizeExpression(idx.Predicate)
 		if idx.Name == "" || len(idx.Elements) == 0 {
 			return fmt.Errorf("index %q is incomplete", idx.Name)
 		}
@@ -210,12 +212,15 @@ func canonicalizeTable(table *TableEvidence) error {
 			if element.Position < 1 || (elementIndex > 0 && idx.Elements[elementIndex-1].Position == element.Position) || (element.Column == nil) == (element.Expression == nil) || (element.PrefixLength != nil && *element.PrefixLength < 1) {
 				return fmt.Errorf("index %q has invalid element %d", idx.Name, element.Position)
 			}
+			if element.NullsFirst != nil && (table.Engine != EnginePostgreSQL || element.Included || *element.NullsFirst == element.Descending) {
+				return fmt.Errorf("index %q element %d has invalid NULL ordering", idx.Name, element.Position)
+			}
 			if element.Column != nil {
 				column := normalizeCatalogText(*element.Column)
 				element.Column = &column
 			}
 			if element.Expression != nil {
-				expression := normalizeCatalogText(*element.Expression)
+				expression := normalizeExpression(*element.Expression)
 				element.Expression = &expression
 			}
 		}
@@ -226,8 +231,8 @@ func canonicalizeTable(table *TableEvidence) error {
 	}
 	if table.Partition != nil {
 		table.Partition.Method = strings.ToLower(normalizeCatalogText(table.Partition.Method))
-		table.Partition.Expression = normalizeCatalogText(table.Partition.Expression)
-		table.Partition.Bound = normalizeCatalogText(table.Partition.Bound)
+		table.Partition.Expression = normalizeExpression(table.Partition.Expression)
+		table.Partition.Bound = normalizeExpression(table.Partition.Bound)
 		sort.Strings(table.Partition.ChildObjects)
 		for index, child := range table.Partition.ChildObjects {
 			if !canonicalReferenceForSource(child, table.SourceID) || (index > 0 && table.Partition.ChildObjects[index-1] == child) {
