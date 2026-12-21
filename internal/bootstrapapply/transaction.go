@@ -144,6 +144,9 @@ func Resume(root, transactionID string) (*ApplyResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	if _, statErr := os.Lstat(rollbackPath(absRoot, transactionID)); statErr == nil {
+		return nil, fmt.Errorf("bootstrap_rolled_back_cannot_resume")
+	}
 	if err := rejectOtherPending(absRoot, transactionID); err != nil {
 		return nil, err
 	}
@@ -488,6 +491,15 @@ func archiveRecovery(root string, intent *RecoveryIntent) error {
 		return err
 	}
 	return nil
+}
+
+// TransactionID returns the deterministic transaction identifier bound to an
+// envelope and its approval.
+func TransactionID(envelope *ApplyEnvelope, approval *Approval) string {
+	if envelope == nil || approval == nil {
+		return ""
+	}
+	return transactionIdentity(envelope, approval)
 }
 
 func transactionIdentity(envelope *ApplyEnvelope, approval *Approval) string {

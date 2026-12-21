@@ -19,8 +19,14 @@ func CanonicalObjectRef(sourceID, namespace, table string) (string, error) {
 	if err := validateIdentifier("namespace", namespace); err != nil {
 		return "", err
 	}
+	if namespace == "." || namespace == ".." {
+		return "", fmt.Errorf("namespace must not be dot segment %q", namespace)
+	}
 	if err := validateIdentifier("table", table); err != nil {
 		return "", err
+	}
+	if table == "." || table == ".." {
+		return "", fmt.Errorf("table must not be dot segment %q", table)
 	}
 	return "database://" + sourceID + "/" + url.PathEscape(namespace) + "/" + url.PathEscape(table), nil
 }
@@ -107,6 +113,10 @@ func canonicalizeTable(table *TableEvidence) error {
 		// Catalog deparsers can emit literal newline bytes inside SQL strings.
 		normalizeDefault = strings.TrimSpace
 		normalizeExpression = strings.TrimSpace
+	case EngineMySQL:
+		// MySQL information_schema expressions and partition descriptions can
+		// embed literal newline bytes inside identifiers or values.
+		normalizeExpression = strings.TrimSpace
 	case EngineSQLite:
 		normalizeDefault = normalizeSQLiteDefault
 	}
@@ -131,8 +141,9 @@ func canonicalizeTable(table *TableEvidence) error {
 		}
 		column.Identity = normalizeCatalogText(column.Identity)
 		column.Generated = normalizeCatalogText(column.Generated)
-		// A generated column can embed literal newlines in its value; both
-		// PostgreSQL and openGauss read it through pg_get_expr.
+		// A generated column can embed literal newlines in its expression;
+		// PostgreSQL and openGauss read it through pg_get_expr, and MySQL
+		// through information_schema.COLUMNS.GENERATION_EXPRESSION.
 		column.GenerationExpression = normalizeExpression(column.GenerationExpression)
 	}
 	sort.Slice(table.Columns, func(i, j int) bool { return table.Columns[i].Ordinal < table.Columns[j].Ordinal })
@@ -241,7 +252,7 @@ func canonicalizeTable(table *TableEvidence) error {
 		}
 		for index := range table.Partition.Definitions {
 			table.Partition.Definitions[index].Name = normalizeCatalogText(table.Partition.Definitions[index].Name)
-			table.Partition.Definitions[index].Description = normalizeCatalogText(table.Partition.Definitions[index].Description)
+			table.Partition.Definitions[index].Description = normalizeExpression(table.Partition.Definitions[index].Description)
 		}
 		sort.Slice(table.Partition.Definitions, func(i, j int) bool {
 			return table.Partition.Definitions[i].Ordinal < table.Partition.Definitions[j].Ordinal
@@ -458,8 +469,38 @@ func sha256Hex(data []byte) string {
 	return hex.EncodeToString(digest[:])
 }
 
+// foldCRLFRuns collapses every run of CR bytes immediately before LF into a
+// single LF so repeated normalization is idempotent on inputs such as \r\r\n,
+// while leaving lone CR bytes untouched.
+func foldCRLFRuns(value string) string {
+	if !strings.Contains(value, "\r\n") {
+		return value
+	}
+	var out strings.Builder
+	out.Grow(len(value))
+	for i := 0; i < len(value); {
+		if value[i] == '\r' {
+			j := i + 1
+			for j < len(value) && value[j] == '\r' {
+				j++
+			}
+			if j < len(value) && value[j] == '\n' {
+				out.WriteByte('\n')
+				i = j + 1
+				continue
+			}
+			out.WriteString(value[i:j])
+			i = j
+			continue
+		}
+		out.WriteByte(value[i])
+		i++
+	}
+	return out.String()
+}
+
 func normalizeCatalogText(value string) string {
-	return strings.TrimSpace(strings.ReplaceAll(value, "\r\n", "\n"))
+	return strings.TrimSpace(foldCRLFRuns(value))
 }
 
 func sortedCopy(values []string) []string {

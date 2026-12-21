@@ -273,6 +273,15 @@ Queries use `information_schema` and the necessary `pg_catalog` functions and
 tables. `information_schema`, `pg_catalog`, `pg_toast*`, and `pg_temp_*` are
 always excluded as object namespaces.
 
+If an index on a selected table is invalid, unready, or no longer live,
+`database snapshot` and `database verify` stop with
+`database_unsupported_catalog_feature`, leaving the saved snapshot and
+accepted baseline in place. The human-readable `database verify` output
+identifies the table and index. A concurrent index build can leave an invalid index when it fails.
+A partitioned index stays invalid until all required partition indexes are
+attached. Retry collection after the build or attachment finishes, or after
+the failed index is repaired.
+
 The collector sets transaction-local `search_path` (`pg_catalog`),
 `TimeZone` (`UTC`), `DateStyle` (`ISO, MDY`), `IntervalStyle` (`postgres`),
 `bytea_output` (`hex`), `extra_float_digits` (`1`),
@@ -310,7 +319,6 @@ report index drift if an older snapshot omitted a NULL ordering override.
 Review the new snapshot before accepting its digest. AOCI v0.2.0 rejects
 snapshots that contain `nulls_first`. Upgrade all readers before saving
 affected snapshots.
-
 
 PostgreSQL preserves the internal bytes of column defaults, generated columns,
 CHECK constraints, index predicates and expressions, partition keys, and
@@ -364,6 +372,18 @@ Excluding that table allows collection of the remaining tables.
 A selected table with named subpartitions stops collection with
 `unsupported_catalog_feature` (`catalog_query_partitions_mysql_subpartition`)
 and reports the table name before producing any Evidence.
+
+MySQL preserves `COLUMN_DEFAULT` verbatim and keeps the internal bytes of
+generated column expressions (`GENERATION_EXPRESSION`), CHECK clauses
+(`CHECK_CLAUSE`), index expressions (`STATISTICS.EXPRESSION`), partition
+expressions (`PARTITION_EXPRESSION`), and partition descriptions
+(`PARTITION_DESCRIPTION`) while trimming surrounding whitespace. CRLF and LF
+inside those expressions yield different fingerprints. Older snapshots remain
+readable. If a previous capture folded a literal CRLF to LF in one of those
+expressions, the first capture after upgrading can report one-time drift;
+review the new Snapshot before accepting its digest. An AOCI v0.2.0 binary
+rejects newly saved Evidence with newly preserved CRLF in those fields, so
+upgrade every host that reads the source before capturing it again.
 
 ## openGauss collector
 
