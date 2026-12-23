@@ -143,9 +143,6 @@ func CollectDatabaseEvidence(ctx context.Context, root string, collector snapsho
 	if EffectiveAutomationPolicy(session).Mode == config.AutomationModeOff {
 		return nil, fmt.Errorf("onboarding_automation_off_evidence_forbidden")
 	}
-	if collector == nil {
-		collector = dbevidence.NewCollectorAtRoot(root)
-	}
 	cfg, err := config.LoadReadOnly(root)
 	if err != nil {
 		return nil, fmt.Errorf("onboarding_database_configuration_invalid")
@@ -161,6 +158,9 @@ func CollectDatabaseEvidence(ctx context.Context, root string, collector snapsho
 		if !dbevidence.EngineCollectable(source.Engine) {
 			declaredOnly = append(declaredOnly, source.SourceID)
 			continue
+		}
+		if collector == nil {
+			return nil, fmt.Errorf("onboarding_database_collector_required")
 		}
 		collected++
 		firstManifest, first, firstFiles, err := collector.Snapshot(ctx, source)
@@ -181,8 +181,11 @@ func CollectDatabaseEvidence(ctx context.Context, root string, collector snapsho
 			return nil, fmt.Errorf("onboarding_database_baseline_accept_failed")
 		}
 	}
-	if collected == 0 && len(declaredOnly) != 0 {
-		return nil, fmt.Errorf("onboarding_database_engine_not_implemented: %s", strings.Join(declaredOnly, ","))
+	if collected == 0 {
+		if len(declaredOnly) != 0 {
+			return nil, fmt.Errorf("onboarding_database_engine_not_implemented: %s", strings.Join(declaredOnly, ","))
+		}
+		return nil, fmt.Errorf("onboarding_database_source_confirmation_required")
 	}
 	oldPlan, err := loadPlan(root, session)
 	if err != nil {
@@ -844,9 +847,19 @@ func Apply(root, approvalRelativeOrAbsolute string) (any, error) {
 			pending, _ = migrationapply.Pending(root)
 		}
 		if len(pending) == 0 {
-			session.ApprovalArtifact = prevApprovalArtifact
-			session.ApprovalState = prevApprovalState
-			session.TransactionState = prevTransactionState
+			if prevApprovalState == "policy_bound_auto" {
+				// Auto mode recorded ApprovalArtifact and apply_pending during Prepare
+				// before any formal write ran. On a proven zero-write failure (e.g.
+				// bootstrap_guard_drift), clear them so the session can re-prepare or
+				// Abort instead of wedging between apply_pending and abort-forbidden.
+				session.ApprovalArtifact = ""
+				session.ApprovalState = "not_started"
+				session.TransactionState = "not_started"
+			} else {
+				session.ApprovalArtifact = prevApprovalArtifact
+				session.ApprovalState = prevApprovalState
+				session.TransactionState = prevTransactionState
+			}
 			session.Revision++
 			session.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 			_ = save(root, session)
@@ -935,22 +948,30 @@ func finalizeOnboardingGovernance(root string, session *Session) {
 }
 
 func Abort(root string) (*Session, error) {
+	lock, lockErr := afs.AcquireIndexLock(root)
+	if lockErr != nil {
+		return nil, fmt.Errorf("onboarding_lock_failed: %w", lockErr)
+	}
+	defer lock.Release()
 	session, err := LoadRequired(root)
 	if err != nil {
 		return nil, err
 	}
 	if session.TransactionState != "not_started" || session.ApprovalArtifact != "" {
-		// Allow aborting a rolled-back session ONLY when this session's own
-		// transaction has rolled back, has no recorded apply result, and no
-		// active pending transaction remains on disk.
+		// Allow aborting when no apply result and no active pending transaction
+		// exist AND either: (a) this session's transaction rolled back, or
+		// (b) this is an unstarted policy_bound_auto preparation with no
+		// active/applied transaction on disk.
 		allowAfterRollback := false
 		if session.TransactionState == "apply_pending" && session.ResultArtifact == "" {
 			if session.Operation == cognitionplan.OperationBootstrap {
-				if pending, pErr := bootstrapapply.Pending(root); pErr == nil && len(pending) == 0 && hasRolledBackSessionTransaction(root, session) {
+				if pending, pErr := bootstrapapply.Pending(root); pErr == nil && len(pending) == 0 &&
+					(hasRolledBackSessionTransaction(root, session) || session.ApprovalState == "policy_bound_auto") {
 					allowAfterRollback = true
 				}
 			} else {
-				if pending, pErr := migrationapply.Pending(root); pErr == nil && len(pending) == 0 && hasRolledBackSessionTransaction(root, session) {
+				if pending, pErr := migrationapply.Pending(root); pErr == nil && len(pending) == 0 &&
+					(hasRolledBackSessionTransaction(root, session) || session.ApprovalState == "policy_bound_auto") {
 					allowAfterRollback = true
 				}
 			}
@@ -1050,6 +1071,10 @@ func buildDatabaseSourceProposal(plan *cognitionplan.Plan) *DatabaseSourcePropos
 			engines["mysql"] = true
 		case strings.Contains(lower, "postgres") || strings.Contains(lower, "pgsql"):
 			engines["postgresql"] = true
+		case strings.Contains(lower, "mongo"):
+			engines["mongodb"] = true
+		case strings.Contains(lower, "sqlite") || strings.HasSuffix(lower, ".sqlite") || strings.HasSuffix(lower, ".sqlite3"):
+			engines["sqlite"] = true
 		case strings.Contains(lower, "prisma") || strings.Contains(lower, "sequelize") || strings.Contains(lower, "typeorm") || strings.Contains(lower, "migration"):
 			paths = append(paths, file.Path)
 		}
@@ -1063,11 +1088,12 @@ func buildDatabaseSourceProposal(plan *cognitionplan.Plan) *DatabaseSourcePropos
 	}
 	engineValues := mapKeys(engines)
 	if len(engineValues) == 0 {
-		engineValues = []string{"mysql", "opengauss", "postgresql"}
+		engineValues = []string{"mongodb", "mysql", "opengauss", "postgresql", "sqlite"}
 	}
+	sqliteOnly := len(engineValues) == 1 && engineValues[0] == "sqlite"
 	return &DatabaseSourceProposal{Version: "database-source-proposal/v1", EvidencePaths: paths,
-		EngineCandidates: engineValues, SourceIDRequired: true, DatabaseRequired: true,
-		CredentialEnvRequired: true, CredentialValueStored: false}
+		EngineCandidates: engineValues, SourceIDRequired: true, DatabaseRequired: !sqliteOnly,
+		CredentialEnvRequired: !sqliteOnly, CredentialValueStored: false}
 }
 
 func authoringTaskEvidenceBytes(plan *cognitionplan.Plan, task cognitionplan.AuthoringTask) int64 {

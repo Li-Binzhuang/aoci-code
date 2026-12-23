@@ -29,6 +29,7 @@
 package fs
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -419,6 +420,21 @@ func observeOwnerLiveness(ownerData []byte) lockOwnerLiveness {
 	return lockOwnerLiveUnverified
 }
 
+// ProcessIdentity probes whether pid is live and returns its platform process
+// start identity when observable, reusing the same seam as stale-lock reclaim.
+func ProcessIdentity(pid int) (string, bool, bool) {
+	if pid <= 0 {
+		return "", false, true
+	}
+	return lockProcessIdentity(pid)
+}
+
+// ProcessIdentityComparable reports whether two process identities captured by
+// ProcessIdentity use compatible formats and can be compared for PID reuse.
+func ProcessIdentityComparable(recorded, current string) bool {
+	return identitiesComparable(recorded, current)
+}
+
 // tryCreateLock prepares the complete identity first, then publishes the canonical lock atomically with a hard link.
 func tryCreateLock(lockPath, token string) (bool, error) {
 	processIdentityValue, processAliveValue, processKnown := lockProcessIdentity(os.Getpid())
@@ -521,6 +537,19 @@ func acquireReclaimGate(lockPath string, stale time.Duration) (func(), bool) {
 		claimPath := staleLockTombstonePath(gatePath, st, observedOwner) + ".claim"
 		claimToken := newLockToken()
 		claimCreated, claimErr := tryCreateLock(claimPath, claimToken)
+		if claimErr == nil && !claimCreated {
+			if claimOwner, claimSt, claimStable, claimObsErr := observeLockOwner(claimPath); claimObsErr == nil && claimStable && claimSt != nil && !claimSt.IsDir() {
+				claimLiveness := observeOwnerLiveness(claimOwner)
+				if claimLiveness == lockOwnerDead || (claimLiveness == lockOwnerUnobservable && time.Since(claimSt.ModTime()) > stale) {
+					if curClaimInfo, statErr := os.Lstat(claimPath); statErr == nil && os.SameFile(claimSt, curClaimInfo) {
+						if curOwner, curSt, curStable, curErr := observeLockOwner(claimPath); curErr == nil && curStable && curSt != nil && os.SameFile(claimSt, curSt) && bytes.Equal(curOwner, claimOwner) {
+							_ = os.Remove(claimPath)
+						}
+					}
+					claimCreated, claimErr = tryCreateLock(claimPath, claimToken)
+				}
+			}
+		}
 		if claimErr != nil || !claimCreated {
 			return nil, false
 		}
