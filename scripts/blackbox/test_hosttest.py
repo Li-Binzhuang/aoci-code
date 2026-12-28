@@ -127,7 +127,7 @@ def _make_day2_init_runner(
     create_backup=False,
     legacy_no_antigravity=False,
 ):
-    """Fake runner that delegates git to real git and simulates `aoci --repo X init --agent <claude|antigravity> [--hooks]`."""
+    """Fake runner that delegates git to real git and simulates `aoci --repo X init --agent <claude|qoder|antigravity> [--hooks]`."""
     def runner(cmd, cwd=None, timeout=hosttest.DEFAULT_COMMAND_TIMEOUT_SECONDS):
         if recorded_cmds is not None:
             recorded_cmds.append((list(cmd), timeout))
@@ -142,7 +142,7 @@ def _make_day2_init_runner(
             with_hooks = "--hooks" in cmd
             bound_repo = str(leak_source) if leak_source else str(repo_dir)
 
-            if agent == "claude":
+            if agent in ("claude", "qoder"):
                 mcp_path = repo_dir / ".mcp.json"
                 doc = json.loads(mcp_path.read_text(encoding="utf-8")) if mcp_path.is_file() else {}
                 doc.setdefault("mcpServers", {})["aoci"] = {
@@ -152,7 +152,7 @@ def _make_day2_init_runner(
                 mcp_path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
                 if create_backup:
                     (repo_dir / ".mcp.json.backup.20261203.deadbeef").write_text("backup\n", encoding="utf-8")
-                if with_hooks:
+                if agent == "claude" and with_hooks:
                     hook_dir = repo_dir / ".aoci" / "hooks"
                     hook_dir.mkdir(parents=True, exist_ok=True)
                     hook_script = hook_dir / "claude-pretool.sh"
@@ -312,7 +312,7 @@ class HosttestTemplateTests(unittest.TestCase):
         )
         for locale, heading in (("en-US", "## Scenario Steps"), ("zh-CN", "## 场景步骤")):
             for scenario in ("first-build", "day2"):
-                for host in ("claude", "agy"):
+                for host in ("claude", "agy", "qoder"):
                     for db_note in (None, "MySQL at 127.0.0.1:13306."):
                         for task_text in (None, "Update widget parser."):
                             with self.subTest(
@@ -617,6 +617,55 @@ class HosttestPrepareScenariosTests(unittest.TestCase):
                 )
             self.assertFalse((work / "d2-fail").exists())
             self.assertFalse((work / "d2-fail-kit").exists())
+
+    def test_day2_qoder_rebinds_mcp_json_without_claude_hooks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            source = root / "src"
+            work = root / "work"
+            fake_bin = root / "aoci"
+            fake_readme = root / "README.zh-CN.md"
+            fake_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            os.chmod(fake_bin, 0o755)
+            fake_readme.write_text("# README\n", encoding="utf-8")
+            _init_sample_repo(source, commit_host_configs=True)
+
+            cmds = []
+            d2 = hosttest.prepare_hosttest(
+                source=str(source),
+                label="d2-qoder",
+                binary=str(fake_bin),
+                readme=str(fake_readme),
+                scenario="day2",
+                work=str(work),
+                locale="zh-CN",
+                host="qoder",
+                runner=_make_day2_init_runner(recorded_cmds=cmds, create_backup=True),
+            )
+            d2_repo = pathlib.Path(d2["repo_dir"])
+            kit_bin = os.path.realpath(d2["kit_binary"])
+
+            init_cmds = [c for c, _ in cmds if "init" in c]
+            self.assertEqual(len(init_cmds), 1)
+            self.assertIn("qoder", init_cmds[0])
+            self.assertNotIn("--hooks", init_cmds[0])
+            self.assertIn("init:qoder", d2["rebound_host_configs"])
+            self.assertEqual(d2["self_check"]["positive"], ".mcp.json")
+
+            mcp_after = json.loads((d2_repo / ".mcp.json").read_text(encoding="utf-8"))
+            self.assertEqual(
+                os.path.normcase(os.path.realpath(mcp_after["mcpServers"]["aoci"]["command"])),
+                os.path.normcase(kit_bin),
+            )
+            self.assertEqual(
+                os.path.normcase(os.path.realpath(mcp_after["mcpServers"]["aoci"]["args"][1])),
+                os.path.normcase(os.path.realpath(str(d2_repo))),
+            )
+            # Source's Claude AOCI hook was stripped and never reinstalled for qoder.
+            settings_path = d2_repo / ".claude" / "settings.json"
+            if settings_path.is_file():
+                self.assertFalse(hosttest._file_has_aoci_claude_hook(str(settings_path)))
+            self.assertEqual(list(d2_repo.glob("*.backup.*")), [])
 
     def test_structured_self_check_handles_prefix_extension_aliases_escapes_and_positive_check(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1528,6 +1577,50 @@ class HosttestCollectTests(unittest.TestCase):
             self.assertEqual(diff_map["verify.budget_violations_count"]["delta"], -2)
             self.assertEqual(diff_map["verify.high_importance_s_absent_percent"]["delta"], -7)
             self.assertEqual(diff_map["verify.e_scale_mismatched"]["delta"], -1)
+
+    def test_collect_overview_chunks_prefers_full_chain_over_later_delta(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            repo = root / "tested-repo"
+            _init_sample_repo(repo)
+            ledger_path = repo / ".aoci" / "ledger.jsonl"
+            ledger_path.parent.mkdir(parents=True, exist_ok=True)
+            rows = [
+                {"ts": "2026-12-01T10:00:00Z", "op": "overview", "delivery_mode": "chunked_full", "delivery_chain_id": "full-1", "chunk_count": 13, "source": "agent"},
+                {"ts": "2026-12-01T10:01:00Z", "op": "overview", "delivery_mode": "attestation", "result": "pass", "source": "agent"},
+                {"ts": "2026-12-01T10:10:00Z", "op": "overview", "delivery_mode": "delta", "delivery_chain_id": "delta-1", "chunk_count": 1, "source": "agent"},
+                {"ts": "2026-12-01T10:11:00Z", "op": "overview_attestation_scored", "result": "pass", "source": "agent"},
+            ]
+            ledger_path.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+            report = root / "report.md"
+            report.write_text(
+                "# Report\n\n```json\n" + json.dumps(_make_valid_reported(chunks=13)) + "\n```\n",
+                encoding="utf-8",
+            )
+            summary = hosttest.collect_hosttest(
+                repo=str(repo), report=str(report), binary="/fake/aoci",
+                no_baseline=True,
+                runner=self._fake_runner(self._sample_verify(True), self._sample_check(True)),
+            )
+            ov = summary["measured"]["ledger"]["overview"]
+            self.assertEqual(ov["last_full_chain_id"], "full-1")
+            self.assertEqual(ov["last_full_chain_chunks"], 13)
+            self.assertEqual(ov["last_chain_id"], "delta-1")
+            self.assertEqual(ov["last_chain_chunks"], 1)
+            self.assertEqual(ov["delta_events"], 1)
+            self.assertEqual(summary["mismatches"], [])
+
+            # Delta-only sessions still fall back to last_chain_chunks when no full chain exists.
+            delta_only_mismatches = hosttest.compute_mismatches(
+                {"ledger": {"overview": {"last_full_chain_chunks": None, "last_chain_chunks": 2}}},
+                {"overview": {"chunks": 2}},
+            )
+            self.assertEqual(delta_only_mismatches, [])
+            delta_only_conflict = hosttest.compute_mismatches(
+                {"ledger": {"overview": {"last_full_chain_chunks": None, "last_chain_chunks": 2}}},
+                {"overview": {"chunks": 5}},
+            )
+            self.assertEqual([m["field"] for m in delta_only_conflict], ["overview.chunks"])
 
     def test_collect_refuses_aoci_symlinks_and_preserves_regular_symlinks(self):
         with tempfile.TemporaryDirectory() as tmp:
