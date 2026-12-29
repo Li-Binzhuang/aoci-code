@@ -35,6 +35,22 @@ func TestCLIUnknownSubcommandAndFlagErrorsAreLocalized(t *testing.T) {
 				t.Fatalf("init failed: code=%d stderr=%s", code, stderr)
 			}
 
+			// Cobra and the group preflight both quote unknown command names.
+			// Check the decoded message, independently of JSON escaping.
+			const path = `C:\work\new folder\test`
+			for _, args := range [][]string{{path}, {"database", "source", path}} {
+				stdout, stderr, code := runCLI(t, root, append(args, "--json")...)
+				var result struct {
+					Message string `json:"message"`
+				}
+				if code != ExitDrift || stderr != "" || json.Unmarshal([]byte(stdout), &result) != nil {
+					t.Fatalf("%q: exit %d, stdout=%s stderr=%s", args, code, stdout, stderr)
+				}
+				if !strings.Contains(result.Message, `"C:\\work\\new folder\\test"`) {
+					t.Errorf("%q: expected path quoted once, got %s", args, result.Message)
+				}
+			}
+
 			// 1. Unknown subcommand followed by leaf-style flags must report the
 			// unknown subcommand cleanly instead of misleading unknown flag or
 			// opaque localized fallback.
@@ -42,12 +58,13 @@ func TestCLIUnknownSubcommandAndFlagErrorsAreLocalized(t *testing.T) {
 			if code != ExitDrift {
 				t.Fatalf("expected exit %d, got %d (stdout=%s stderr=%s)", ExitDrift, code, stdout, stderr)
 			}
-			var env struct {
+			type errorEnvelope struct {
 				OK        bool   `json:"ok"`
 				ExitCode  int    `json:"exit_code"`
 				ErrorCode string `json:"error_code"`
 				Message   string `json:"message"`
 			}
+			var env errorEnvelope
 			if err := json.Unmarshal([]byte(stdout), &env); err != nil {
 				t.Fatalf("expected JSON error envelope, got err=%v stdout=%q stderr=%q", err, stdout, stderr)
 			}
@@ -88,6 +105,40 @@ func TestCLIUnknownSubcommandAndFlagErrorsAreLocalized(t *testing.T) {
 			stdout, stderr, code = runCLI(t, root, "database", "source")
 			if code != ExitOK || !strings.Contains(stdout, "access") {
 				t.Fatalf("bare group command should still print help and exit 0: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+			}
+			wantHelp := stdout
+			group := []string{"database", "source", "--json"}
+			for _, args := range [][]string{
+				{"check", "--help"},
+				{"check", "--help=true"},
+				{"--help=true", "check"},
+				{"check", "-h=true"},
+				{"--help=false", "check", "--help"},
+			} {
+				got, stderr, code := runCLI(t, root, append(group, args...)...)
+				if code != ExitOK || got != wantHelp || stderr != "" {
+					t.Errorf("%q: expected group help, got exit %d, stderr=%s", args, code, stderr)
+				}
+			}
+
+			// A disabled help flag, a flag value, or an argument after -- must
+			// not turn an unknown subcommand into a successful help request.
+			for _, args := range [][]string{
+				{"--help=false", "check"},
+				{"check", "--help=false"},
+				{"-h=false", "check"},
+				{"check", "--help", "--help=false"},
+				{"--repo", "--help", "check"},
+				{"check", "--", "--help"},
+				{"--", "check", "-h"},
+			} {
+				got, stderr, code := runCLI(t, root, append(group, args...)...)
+				var env errorEnvelope
+				if code != ExitDrift || stderr != "" || json.Unmarshal([]byte(got), &env) != nil ||
+					env.OK || env.ExitCode != ExitDrift || env.ErrorCode != "command_failed" ||
+					!strings.Contains(env.Message, tc.wantSubcmdPrefix) {
+					t.Errorf("%q: expected localized error envelope, got exit %d, stdout=%s stderr=%s", args, code, got, stderr)
+				}
 			}
 		})
 	}
